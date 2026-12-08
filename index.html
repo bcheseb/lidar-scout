@@ -60,10 +60,15 @@ button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(-
 #legend .ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums;margin-top:3px}
 #load{position:fixed;inset:52px 0 0 0;display:grid;place-items:center;color:var(--mute);z-index:3;pointer-events:none}
 #bMap{flex:none}
-#stl{top:64px;right:260px;width:280px;padding:12px 14px}
+#stl{top:64px;right:260px;width:300px;padding:12px 14px;max-height:calc(100vh - 150px);overflow:auto}
 #stl h2{font:600 15px/1.2 "Barlow Semi Condensed",sans-serif;margin:0 0 8px;color:var(--acc)}
+#stl h3{grid-column:1/-1;font:600 13px/1.2 "Barlow Semi Condensed",sans-serif;margin:8px 0 0;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
 .form{display:grid;grid-template-columns:1fr 90px;gap:6px 10px;align-items:center;font-size:14px}
+.form select{grid-column:1/-1;font:500 15px Barlow,sans-serif;color:var(--ink);background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:8px;min-height:36px;padding:0 8px}
+.form select option{background:#14171c}
+.form input::placeholder{color:var(--mute)}
 .form input{font:500 15px Barlow,sans-serif;color:var(--ink);background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:8px;min-height:36px;padding:0 8px;width:100%;font-variant-numeric:tabular-nums}
+.form input:disabled{opacity:.4}
 .form input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #stlInfo{font-size:13px;color:var(--mute);margin:10px 0 4px;font-variant-numeric:tabular-nums}
 #stl .btns{display:flex;gap:6px;margin-top:8px}
@@ -154,6 +159,13 @@ button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(-
     <label for="sSize">Long edge, mm</label><input id="sSize" type="number" min="10" step="5" value="150">
     <label for="sBase">Base under lowest point, mm</label><input id="sBase" type="number" min="0.5" step="0.5" value="3">
     <label for="sDetail">Mesh spacing, mm</label><input id="sDetail" type="number" min="0.05" step="0.05" value="0.2">
+    <h3>Tiles</h3>
+    <label for="sBed">Printer bed, mm</label><input id="sBed" type="number" min="50" step="5" value="250">
+    <label for="sCols">Tiles across (blank = auto)</label><input id="sCols" type="number" min="1" step="1" placeholder="auto">
+    <label for="sRows">Tiles down (blank = auto)</label><input id="sRows" type="number" min="1" step="1" placeholder="auto">
+    <select id="sJoin" aria-label="Joints between tiles"><option value="dove">Dovetails on the bottom (drop-in)</option><option value="none">No joints (flat edges, glue)</option></select>
+    <label for="sDove">Dovetail width, mm</label><input id="sDove" type="number" min="6" step="1" value="14">
+    <label for="sGap">Fit gap, mm</label><input id="sGap" type="number" min="0" step="0.05" value="0.2">
   </div>
   <div id="stlInfo"></div>
   <div class="btns"><button id="bStlGo">Download STL</button><button id="bStlX">Close</button></div>
@@ -668,100 +680,291 @@ const v3 = new THREE.Vector3();
 })();
 
 
-// ---------- STL export (same recipe as terrain_to_stl.py: base + heights, walls, flat bottom) ----------
-const stlIn = ['sExag', 'sSize', 'sBase', 'sDetail'];
-try { const v = JSON.parse(localStorage.getItem('stl') || 'null'); if(v) stlIn.forEach((k, i) => v[i] && ($(k).value = v[i])); } catch(e){}
+// ---------- STL export: one piece, or tiles that lock together with dovetails on the bottom ----------
+// Same recipe as terrain_to_stl.py (base + heights, walls, flat bottom). Tabs stick out of each tile's east and
+// north edges at the bed; matching sockets open from the bottom of the west and south edges, so a tile is
+// lowered straight down onto its neighbours. Every face shares its edges exactly (watertight, no T-junctions).
+const stlIn = ['sExag', 'sSize', 'sBase', 'sDetail', 'sBed', 'sCols', 'sRows', 'sJoin', 'sDove', 'sGap'];
+try { const v = JSON.parse(localStorage.getItem('stl') || 'null'); if(v) stlIn.forEach((k, i) => v[i] != null && v[i] !== '' && ($(k).value = v[i])); } catch(e){}
+const MAX_TRIS = 6e6, DOVE_PITCH = 90;          // about 300 MB of STL in all; one dovetail per ~90 mm of seam
 function stlPlan(){
-  const exag = +$('sExag').value, size = +$('sSize').value, base = +$('sBase').value, detail = +$('sDetail').value;
-  const long = Math.max(S.Wm, S.Hm), mmpm = size / long;
+  const num = k => +$(k).value;
+  const exag = num('sExag'), size = num('sSize'), base = num('sBase'), detail = num('sDetail'), bed = num('sBed');
+  const long = Math.max(S.Wm, S.Hm), mmpm = size / long, Wmm = S.Wm * mmpm, Hmm = S.Hm * mmpm;
   const want = Math.round(size / detail) + 1, have = Math.max(S.W, S.H), nl = Math.max(2, Math.min(want, have));
   const nx = S.Wm >= S.Hm ? nl : Math.max(2, Math.round(nl * S.Wm / S.Hm)), ny = S.Hm >= S.Wm ? nl : Math.max(2, Math.round(nl * S.Hm / S.Wm));
-  const per = 2 * (nx - 1) + 2 * (ny - 1), tris = 2 * (nx - 1) * (ny - 1) + 3 * per;
-  const ok = exag > 0 && size >= 10 && base >= .5 && detail > 0 && tris < 4e6;
-  return {exag, size, base, detail, mmpm, nx, ny, tris, ok, limited: want > have, spacing: size / (nl - 1)};
+  const X = i => i / (nx - 1) * Wmm, Y = j => j / (ny - 1) * Hmm;
+  let dv = null;
+  if($('sJoin').value === 'dove'){
+    const w = Math.max(4, num('sDove')), L = Math.round(w * 7) / 10;
+    dv = {hw: w / 2, L, ho: w / 2 + .35 * L, gap: Math.max(0, num('sGap') || 0)};   // mouth half-width, depth, flared half-width
+  }
+  const zJ = Math.min(base - .8, Math.max(1, Math.min(3, base * .5)));            // socket ceiling height
+  const zT = zJ - Math.max(.2, dv ? dv.gap : 0);                                   // tab height
+  const out = dv ? dv.L : 0, room = bed - 10;                                      // 5 mm margin around a tile on the bed
+  const autoN = len => { for(let n = 1; n < 400; n++) if(len / n + (n > 1 ? out : 0) <= room) return n; return 400; };
+  const pick = (k, len, np) => { const v = $(k).value.trim(), n = v ? Math.round(+v) || 1 : autoN(len); return Math.max(1, Math.min(np - 1, n)); };
+  const cols = pick('sCols', Wmm, nx), rows = pick('sRows', Hmm, ny);
+  const I = Array.from({length: cols + 1}, (_, k) => Math.round(k * (nx - 1) / cols)), J = Array.from({length: rows + 1}, (_, k) => Math.round(k * (ny - 1) / rows));
+  let tw = 0, th = 0, tris = 0, joints = 0, bare = 0;
+  for(let c = 0; c < cols; c++) tw = Math.max(tw, X(I[c + 1]) - X(I[c]) + (c < cols - 1 ? out : 0));
+  for(let r = 0; r < rows; r++) th = Math.max(th, Y(J[r + 1]) - Y(J[r]) + (r < rows - 1 ? out : 0));
+  for(let c = 0; c < cols; c++) for(let r = 0; r < rows; r++){
+    const a = I[c + 1] - I[c] + 1, b = J[r + 1] - J[r] + 1;
+    tris += 2 * (a - 1) * (b - 1) + 6 * (a + b) + 8;
+  }
+  if(dv){
+    for(let c = 0; c < cols; c++) for(let r = 1; r < rows; r++){ const n = seamFeats(X(I[c + 1]) - X(I[c]), dv).length; joints += n; bare += !n; }
+    for(let r = 0; r < rows; r++) for(let c = 1; c < cols; c++){ const n = seamFeats(Y(J[r + 1]) - Y(J[r]), dv).length; joints += n; bare += !n; }
+    tris += joints * 60;
+  }
+  const fits = Math.min(tw, th) <= room && Math.max(tw, th) <= room;
+  const ok = exag > 0 && size >= 10 && base >= .5 && detail > 0 && tris < MAX_TRIS && !(dv && zT < .6);
+  return {exag, size, base, detail, bed, mmpm, nx, ny, X, Y, Wmm, Hmm, cols, rows, I, J, dv, zJ, zT, tw, th, fits, joints, bare,
+          tris, ok, auto: !$('sCols').value.trim() && !$('sRows').value.trim(), limited: want > have, spacing: size / (nl - 1)};
+}
+function seamFeats(len, dv){                       // dovetail centres along a seam, kept clear of the corners' sockets
+  for(let n = Math.max(1, Math.round(len / DOVE_PITCH)); n >= 1; n--){
+    const seg = len / n;
+    if(seg / 2 - dv.ho >= dv.L + 2) return Array.from({length: n}, (_, k) => (k + .5) * seg);
+  }
+  return [];
 }
 function stlInfo(){
   if(!S) return;
-  const P = stlPlan(), relief = (S.zmax - S.zmin) * P.mmpm * P.exag;
-  $('stlInfo').innerHTML = `Model ${(S.Wm * P.mmpm).toFixed(0)} × ${(S.Hm * P.mmpm).toFixed(0)} × ${(P.base + relief).toFixed(1)} mm tall · 1 mm = ${(1 / P.mmpm).toFixed(1)} m<br>` +
+  const P = stlPlan(), relief = (S.zmax - S.zmin) * P.mmpm * P.exag, n = P.cols * P.rows;
+  const warn = t => `<br><span style="color:#f0b35a">${t}</span>`;
+  $('stlInfo').innerHTML = `Model ${P.Wmm.toFixed(0)} × ${P.Hmm.toFixed(0)} × ${(P.base + relief).toFixed(1)} mm tall · 1 mm = ${(1 / P.mmpm).toFixed(1)} m<br>` +
     `${P.nx} × ${P.ny} grid, ${(P.tris / 1e6).toFixed(2)} M triangles, ${(P.tris * 50 / 1e6).toFixed(0)} MB` +
+    (n > 1 ? `<br><b>${P.cols} × ${P.rows} = ${n} tiles</b>${P.auto ? ' (fewest that fit)' : ''}, each up to ${P.tw.toFixed(0)} × ${P.th.toFixed(0)} mm on the bed` +
+      (P.dv ? ` with tabs<br>${P.joints} dovetails: tabs ${P.zT.toFixed(1)} mm tall, sockets ${P.zJ.toFixed(1)} mm (set by the base), ${P.dv.gap} mm gap` : '<br>No joints: flat edges to glue')
+      : `<br>One piece, ${P.tw.toFixed(0)} × ${P.th.toFixed(0)} mm`) +
+    (P.fits ? '' : warn(`Bigger than the ${P.bed} mm bed (5 mm margin); add tiles or clear the tile boxes.`)) +
     (P.limited ? `<br>Spacing limited to ${P.spacing.toFixed(2)} mm by the loaded data (${S.d.toFixed(1)} m points); for finer, reopen with finer Detail on the map.` : '') +
     (relief < 5 ? '<br>Under 5 mm of relief; try more exaggeration.' : '') +
-    (P.tris >= 4e6 ? '<br><span style="color:#f0b35a">Too many triangles; raise the mesh spacing.</span>' : '');
+    (n > 1 && P.dv && P.base < 4 ? '<br>Tip: a 4–6 mm base gives sturdier dovetails.' : '') +
+    (P.dv && P.zT < .6 ? warn('Base too thin for dovetails; use 2 mm or more.') : '') +
+    (P.bare ? warn(`${P.bare} seam${P.bare > 1 ? 's are' : ' is'} too short for a dovetail; those edges are flat.`) : '') +
+    (P.tris >= MAX_TRIS ? warn('Too many triangles; raise the mesh spacing.') : '');
+  $('bStlGo').textContent = n > 1 ? `Download ${n} tiles (.zip)` : 'Download STL';
   $('bStlGo').disabled = !P.ok;
+  $('sDove').disabled = $('sGap').disabled = !P.dv;
+  drawSeams(P);
 }
-function makeSTL(){
-  const P = stlPlan(), {nx, ny, mmpm, exag, base} = P, z = new Float32Array(nx * ny);
+const seams = new THREE.Group(); scene.add(seams);
+function clearSeams(){ seams.children.slice().forEach(o => { seams.remove(o); o.geometry.dispose(); }); }
+function drawSeams(P){                             // tile cut lines on the 3D view, so seams can dodge a summit
+  clearSeams();
+  if(!P || $('stl').hidden || P.cols * P.rows < 2) return;
+  const lift = (S.zmax - S.zmin) * .004 + S.d, mat = drawSeams.m || (drawSeams.m = new THREE.LineBasicMaterial({color: 0xffb000, depthTest: false, transparent: true, opacity: .9}));
+  const line = (x0, y0, x1, y1) => {
+    const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / S.d)), p = new Float32Array(n * 3);
+    for(let k = 0; k < n; k++){ const x = x0 + (x1 - x0) * k / (n - 1), y = y0 + (y1 - y0) * k / (n - 1); p.set([x, y, elev(x, y) + lift], k * 3); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+    const l = new THREE.Line(g, mat); l.renderOrder = 5; seams.add(l);
+  };
+  for(let c = 1; c < P.cols; c++){ const x = P.I[c] / (P.nx - 1) * S.Wm; line(x, 0, x, S.Hm); }
+  for(let r = 1; r < P.rows; r++){ const y = P.J[r] / (P.ny - 1) * S.Hm; line(0, y, S.Wm, y); }
+}
+function stlGrid(P){                               // model heights in mm; j counts rows from the south edge
+  const {nx, ny, mmpm, exag, base} = P, z = new Float32Array(nx * ny);
   let lo = Infinity;
-  for(let j = 0; j < ny; j++) for(let i = 0; i < nx; i++){        // j counts rows from the south edge
+  for(let j = 0; j < ny; j++) for(let i = 0; i < nx; i++){
     const v = elev(i / (nx - 1) * S.Wm, j / (ny - 1) * S.Hm); z[j * nx + i] = v; if(v < lo) lo = v; }
   for(let k = 0; k < z.length; k++) z[k] = base + (z[k] - lo) * mmpm * exag;
-  const X = i => i / (nx - 1) * S.Wm * mmpm, Y = j => j / (ny - 1) * S.Hm * mmpm;
-  const buf = new ArrayBuffer(84 + 50 * P.tris), dv = new DataView(buf);
-  const head = 'terrain STL from USGS 3DEP elevation, canyon scouting viewer';
-  for(let k = 0; k < head.length; k++) dv.setUint8(k, head.charCodeAt(k));
-  dv.setUint32(80, P.tris, true);
-  let o = 84;
-  const tri = (a, b, c) => {
-    const ux = b[0]-a[0], uy = b[1]-a[1], uz = b[2]-a[2], vx = c[0]-a[0], vy = c[1]-a[1], vz = c[2]-a[2];
-    let nx_ = uy*vz - uz*vy, ny_ = uz*vx - ux*vz, nz_ = ux*vy - uy*vx; const L = Math.hypot(nx_, ny_, nz_) || 1;
-    for(const v of [nx_ / L, ny_ / L, nz_ / L, ...a, ...b, ...c]){ dv.setFloat32(o, v, true); o += 4; }
-    o += 2;
-  };
-  const top = (i, j) => [X(i), Y(j), z[j * nx + i]], bot = (i, j) => [X(i), Y(j), 0];
-  for(let j = 0; j < ny - 1; j++) for(let i = 0; i < nx - 1; i++){   // counter-clockwise from above: normals up
-    const a = top(i, j), b = top(i + 1, j), c = top(i + 1, j + 1), d = top(i, j + 1);
-    tri(a, b, c); tri(a, c, d); }
-  const loop = [];                                // the rim, counter-clockwise from above
-  for(let i = 0; i < nx; i++) loop.push([i, 0]);
-  for(let j = 1; j < ny; j++) loop.push([nx - 1, j]);
-  for(let i = nx - 2; i >= 0; i--) loop.push([i, ny - 1]);
-  for(let j = ny - 2; j > 0; j--) loop.push([0, j]);
-  const mid = [X(nx - 1) / 2, Y(ny - 1) / 2, 0];
-  for(let k = 0; k < loop.length; k++){
-    const p = loop[k], q = loop[(k + 1) % loop.length];
-    tri(bot(...p), bot(...q), top(...q)); tri(bot(...p), top(...q), top(...p));   // wall, facing out
-    tri(mid, bot(...q), bot(...p));                                               // bottom, facing down
-  }
-  return buf;
+  return z;
 }
-function saveSTL(){
+function stlWriter(cap){                           // binary STL that grows if the estimate was short
+  let buf = new ArrayBuffer(84 + 50 * cap), dv = new DataView(buf), n = 0;
+  return {
+    tri(a, b, c){
+      if(n === cap){ cap = Math.ceil(cap * 1.5) + 64; const nb = new ArrayBuffer(84 + 50 * cap); new Uint8Array(nb).set(new Uint8Array(buf, 0, 84 + 50 * n)); buf = nb; dv = new DataView(buf); }
+      const ux = b[0]-a[0], uy = b[1]-a[1], uz = b[2]-a[2], vx = c[0]-a[0], vy = c[1]-a[1], vz = c[2]-a[2];
+      let px = uy*vz - uz*vy, py = uz*vx - ux*vz, pz = ux*vy - uy*vx; const L = Math.hypot(px, py, pz) || 1;
+      let o = 84 + 50 * n++;
+      const f = v => { dv.setFloat32(o, v, true); o += 4; };
+      f(px / L); f(py / L); f(pz / L); f(a[0]); f(a[1]); f(a[2]); f(b[0]); f(b[1]); f(b[2]); f(c[0]); f(c[1]); f(c[2]);
+    },
+    done(head){
+      for(let k = 0; k < 80; k++) dv.setUint8(k, k < head.length ? head.charCodeAt(k) & 127 : 32);
+      dv.setUint32(80, n, true); return new Uint8Array(buf, 0, 84 + 50 * n);
+    }
+  };
+}
+function earClip(P){                               // small counter-clockwise polygon -> index triples, keeps every vertex
+  const n = P.length, prev = [], next = [], out = [];
+  for(let i = 0; i < n; i++){ prev[i] = (i + n - 1) % n; next[i] = (i + 1) % n; }
+  const cr = (a, b, p) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+  let i = 0, cnt = n, miss = 0;
+  while(cnt > 3){
+    const a = prev[i], c = next[i];
+    let ear = cr(P[a], P[i], P[c]) > 1e-12;
+    for(let k = next[c]; ear && k !== a; k = next[k]){
+      const p = P[k];
+      if(cr(P[a], P[i], p) >= 0 && cr(P[i], P[c], p) >= 0 && cr(P[c], P[a], p) >= 0) ear = false;
+    }
+    if(ear){ out.push(a, i, c); next[a] = c; prev[c] = a; cnt--; miss = 0; i = a; }
+    else { i = c; if(++miss > 2 * cnt) throw new Error('bottom outline would not triangulate'); }
+  }
+  out.push(prev[i], i, next[i]);
+  return out;
+}
+function makeTile(P, z, c, r){
+  const {nx, I, J, X, Y, dv, zJ, zT} = P;
+  const i0 = I[c], j0 = J[r], a = I[c + 1] - i0 + 1, b = J[r + 1] - j0 + 1;
+  const ox = X(i0), oy = Y(j0), W = X(I[c + 1]) - ox, H = Y(J[r + 1]) - oy;
+  const lx = i => X(i0 + i) - ox, ly = j => Y(j0 + j) - oy;
+  const top = ([i, j]) => [lx(i), ly(j), z[(j0 + j) * nx + i0 + i]];
+  const feats = [[], [], [], []];                 // south, east, north, west sides (counter-clockwise from above)
+  if(dv){
+    if(r > 0) feats[0] = seamFeats(W, dv).map(t => ({t, tab: false}));
+    if(c < P.cols - 1) feats[1] = seamFeats(H, dv).map(t => ({t, tab: true}));
+    if(r < P.rows - 1) feats[2] = seamFeats(W, dv).map(t => ({t, tab: true}));
+    if(c > 0) feats[3] = seamFeats(H, dv).map(t => ({t, tab: false}));
+  }
+  const at = (s, t, d) => s === 0 ? [t, -d] : s === 1 ? [W + d, t] : s === 2 ? [t, H + d] : [-d, t];   // d > 0 is outward
+  const M = [];                                   // the rim at socket height: grid columns plus dovetail ends, in order
+  for(let s = 0; s < 4; s++){
+    const sg = s < 2 ? 1 : -1, n = s % 2 ? b - 1 : a - 1, list = [];
+    for(let k = 0; k < n; k++){
+      const ij = s === 0 ? [k, 0] : s === 1 ? [a - 1, k] : s === 2 ? [a - 1 - k, b - 1] : [0, b - 1 - k];
+      const t = s % 2 ? ly(ij[1]) : lx(ij[0]);
+      list.push({u: sg * t, p: at(s, t, 0), ij, brk: k === 0});
+    }
+    for(const f of feats[s]){
+      const g = f.tab ? dv.gap : 0, hw = dv.hw - g, ho = dv.ho - g, L = (dv.L - g) * (f.tab ? 1 : -1);
+      f.c1 = at(s, f.t - sg * ho, L); f.c2 = at(s, f.t + sg * ho, L);
+      list.push({u: sg * (f.t - sg * hw), f, start: true, brk: true}, {u: sg * (f.t + sg * hw), f, end: true, brk: true});
+    }
+    list.sort((p, q) => p.u - q.u);
+    list.forEach((e, k) => {                      // keep dovetail ends off grid columns (no zero-area triangles)
+      if(!e.f) return;
+      for(const q of [list[k - 1], list[k + 1]]) if(q && !q.f && Math.abs(q.u - e.u) < 1e-4) e.u += q.u > e.u ? -3e-4 : 3e-4;
+      e.p = at(s, sg * e.u, 0);
+    });
+    M.push(...list);
+  }
+  const n = M.length;
+  let seg = 'o';                                  // what lies under the rim after each entry: o(pen to the bed), t(ab), s(ocket)
+  for(const e of M){ if(e.start) seg = e.f.tab ? 't' : 's'; else if(e.end) seg = 'o'; e.seg = seg; if(e.start) e.f.pa = e; if(e.end) e.f.pb = e; }
+  const nf = feats.reduce((t, f) => t + f.length, 0);
+  const w = stlWriter(2 * (a - 1) * (b - 1) + 8 * (a + b) + 40 * nf + 64);
+  const m = e => [e.p[0], e.p[1], zJ], B = (e, l) => [e.p[0], e.p[1], l], P3 = (p, l) => [p[0], p[1], l];
+  // top surface, counter-clockwise from above
+  for(let j = 0; j < b - 1; j++) for(let i = 0; i < a - 1; i++){
+    const p = top([i, j]), q = top([i + 1, j]), u = top([i + 1, j + 1]), v = top([i, j + 1]);
+    w.tri(p, q, u); w.tri(p, u, v); }
+  // walls from the surface down to socket height, one fan per grid step
+  const colK = []; M.forEach((e, k) => e.ij && colK.push(k));
+  colK.forEach((k0, q) => {
+    const k1 = colK[(q + 1) % colK.length], T0 = top(M[k0].ij);
+    let prev = m(M[k0]);
+    for(let k = (k0 + 1) % n; ; k = (k + 1) % n){ const v = m(M[k]); w.tri(T0, prev, v); prev = v; if(k === k1) break; }
+    w.tri(T0, prev, top(M[k1].ij));
+  });
+  // walls below socket height, one stretch per run between corners and dovetail ends
+  const brk = []; M.forEach((e, k) => e.brk && brk.push(k));
+  brk.forEach((ks, q) => {
+    const ke = brk[(q + 1) % brk.length], S0 = M[ks], E0 = M[ke];
+    if(S0.seg === 's') return;                    // over a socket: its ceiling closes this stretch
+    const l = S0.seg === 't' ? zT : 0, chain = [];
+    for(let k = ks; ; k = (k + 1) % n){ chain.push(m(M[k])); if(k === ke) break; }
+    const sMid = !l && S0.f && S0.f.tab, eMid = !l && E0.f && E0.f.tab;   // beside a tab the edge also has a vertex at tab height
+    const A = sMid ? B(S0, zT) : B(S0, l);
+    for(let k = 0; k + 1 < chain.length; k++) w.tri(A, chain[k + 1], chain[k]);
+    const rest = [A]; if(sMid) rest.push(B(S0, 0)); rest.push(B(E0, l)); if(eMid) rest.push(B(E0, zT)); rest.push(chain[chain.length - 1]);
+    for(let k = 1; k + 1 < rest.length; k++) w.tri(rest[0], rest[k], rest[k + 1]);
+  });
+  // dovetails: sides, tab tops, socket ceilings
+  for(const f of feats.flat()){
+    const lv = f.tab ? zT : zJ, path = [f.pa.p, f.c1, f.c2, f.pb.p];
+    for(let k = 0; k < 3; k++){ const u = path[k], v = path[k + 1]; w.tri(P3(u, 0), P3(v, 0), P3(v, lv)); w.tri(P3(u, 0), P3(v, lv), P3(u, lv)); }
+    if(f.tab){ w.tri(P3(f.pa.p, zT), P3(f.c1, zT), P3(f.c2, zT)); w.tri(P3(f.pa.p, zT), P3(f.c2, zT), P3(f.pb.p, zT)); }
+    else {                                        // ceiling faces down: fan from the inner corner, reversed
+      const ka = M.indexOf(f.pa), poly = [];
+      for(let k = ka; ; k = (k + 1) % n){ poly.push(m(M[k])); if(M[k] === f.pb) break; }
+      poly.push(P3(f.c2, zJ));
+      const N1 = P3(f.c1, zJ);
+      for(let k = 0; k + 1 < poly.length; k++) w.tri(N1, poly[k + 1], poly[k]);
+    }
+  }
+  // flat bottom: corners, dovetail ends and dovetail corners only, facing down
+  const out = [];
+  for(const e of M) if(e.brk){ out.push(e.p); if(e.start) out.push(e.f.c1, e.f.c2); }
+  const ix = earClip(out);
+  for(let k = 0; k < ix.length; k += 3) w.tri(P3(out[ix[k]], 0), P3(out[ix[k + 2]], 0), P3(out[ix[k + 1]], 0));
+  return w.done(`terrain tile from USGS 3DEP elevation, ${W.toFixed(0)} x ${H.toFixed(0)} mm`);
+}
+const tileName = (c, r) => (c >= 26 ? String.fromCharCode(64 + Math.floor(c / 26)) : '') + String.fromCharCode(65 + c % 26) + (r + 1);
+function layoutText(P, stem){
+  const L = [`Terrain tiles: ${stem}`, `${P.Wmm.toFixed(0)} x ${P.Hmm.toFixed(0)} mm overall, ${P.exag}x vertical, base ${P.base} mm, centre ${S.lat.toFixed(5)}, ${S.lon.toFixed(5)}`, '',
+    `${P.cols} columns (A, B, ...) west to east, ${P.rows} rows (1, 2, ...) south to north. Seen from the front, north up:`, ''];
+  for(let r = P.rows - 1; r >= 0; r--) L.push('  ' + Array.from({length: P.cols}, (_, c) => tileName(c, r).padEnd(4)).join(' '));
+  const even = [], odd = [];
+  for(let r = 0; r < P.rows; r++) for(let c = 0; c < P.cols; c++) ((r + c) % 2 ? odd : even).push(tileName(c, r));
+  L.push('', `Checkerboard colours: colour 1 = ${even.join(' ')}`, `                      colour 2 = ${odd.join(' ') || '(none)'}`, '');
+  if(P.dv) L.push('Print every tile as exported, flat side on the bed. Dovetail tabs stick out of the east and north edges;',
+    'the matching sockets open from the bottom of the west and south edges.',
+    `Assemble face up on a table: start at A1 and lower each next tile straight down onto its neighbours' tabs.`,
+    `Fit gap ${P.dv.gap} mm. If the tabs are too tight (elephant's foot), re-export with 0.3 mm; add epoxy or CA in the sockets to make it permanent.`);
+  else L.push('Print every tile as exported, flat side on the bed. Edges are flat: glue them, or back the whole map with a board.');
+  return new TextEncoder().encode(L.join('\r\n') + '\r\n');
+}
+async function saveSTL(){
   const P = stlPlan(); if(!P.ok) return;
   try { localStorage.setItem('stl', JSON.stringify(stlIn.map(k => $(k).value))); } catch(e){}
-  $('bStlGo').textContent = 'Building…';
-  setTimeout(() => {
-    const buf = makeSTL();
+  const btn = $('bStlGo'), say = t => btn.textContent = t, tick = () => new Promise(res => setTimeout(res, 30));
+  btn.disabled = true; say('Building…'); await tick();
+  try {
     const ll = `${Math.abs(S.lat).toFixed(4)}${S.lat >= 0 ? 'N' : 'S'}_${Math.abs(S.lon).toFixed(4)}${S.lon >= 0 ? 'E' : 'W'}`;
-    const name = `${ll}_${String(P.exag).replace('.', 'p')}x_${P.size}mm.stl`;
-    deliver(name, buf).finally(() => $('bStlGo').textContent = 'Download STL');
-  }, 30);
+    const stem = `${ll}_${String(P.exag).replace('.', 'p')}x_${P.size}mm`, z = stlGrid(P), n = P.cols * P.rows;
+    if(n === 1) return await deliver(`${stem}.stl`, makeTile(P, z, 0, 0));
+    const files = [];
+    for(let r = 0; r < P.rows; r++) for(let c = 0; c < P.cols; c++){
+      say(`Building tile ${files.length + 1} of ${n}…`); await tick();
+      files.push({name: `${stem}_${tileName(c, r)}.stl`, bytes: makeTile(P, z, c, r)});
+    }
+    files.push({name: 'layout.txt', bytes: layoutText(P, stem)});
+    say('Zipping…'); await tick();
+    await deliver(`${stem}_${P.cols}x${P.rows}_tiles.zip`, zipFiles(files));
+  } catch(e){ $('stlInfo').insertAdjacentText('beforeend', ` · Export failed: ${e.message || e}`); }
+  finally { btn.disabled = false; stlInfo(); }
 }
-function zipStore(name, bytes){                  // one file, stored uncompressed: enough for the artifact viewer's allow-list
-  const crcT = zipStore.t || (zipStore.t = Array.from({length: 256}, (_, n) => { let c = n; for(let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; }));
-  let crc = 0xFFFFFFFF; for(let i = 0; i < bytes.length; i++) crc = crcT[(crc ^ bytes[i]) & 255] ^ (crc >>> 8); crc = (crc ^ 0xFFFFFFFF) >>> 0;
-  const nm = new TextEncoder().encode(name), L = new DataView(new ArrayBuffer(30)), C = new DataView(new ArrayBuffer(46)), E = new DataView(new ArrayBuffer(22));
-  [[0, 0x04034b50, 4], [4, 20, 2], [14, crc, 4], [18, bytes.length, 4], [22, bytes.length, 4], [26, nm.length, 2]].forEach(([o, v, w]) => w === 4 ? L.setUint32(o, v, true) : L.setUint16(o, v, true));
-  [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [16, crc, 4], [20, bytes.length, 4], [24, bytes.length, 4], [28, nm.length, 2], [42, 0, 4]].forEach(([o, v, w]) => w === 4 ? C.setUint32(o, v, true) : C.setUint16(o, v, true));
-  [[0, 0x06054b50, 4], [8, 1, 2], [10, 1, 2], [12, 46 + nm.length, 4], [16, 30 + nm.length + bytes.length, 4]].forEach(([o, v, w]) => w === 4 ? E.setUint32(o, v, true) : E.setUint16(o, v, true));
-  return new Blob([L, nm, bytes, C, nm, E]);
+function zipFiles(files){                         // stored (uncompressed) zip: fast, and the STLs inside stay plain
+  const crcT = zipFiles.t || (zipFiles.t = Array.from({length: 256}, (_, n) => { let c = n; for(let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; }));
+  const parts = [], central = []; let off = 0;
+  const put = (dv, fields) => fields.forEach(([o, v, w]) => w === 4 ? dv.setUint32(o, v, true) : dv.setUint16(o, v, true));
+  for(const {name, bytes} of files){
+    let crc = 0xFFFFFFFF; for(let i = 0; i < bytes.length; i++) crc = crcT[(crc ^ bytes[i]) & 255] ^ (crc >>> 8); crc = (crc ^ 0xFFFFFFFF) >>> 0;
+    const nm = new TextEncoder().encode(name), L = new DataView(new ArrayBuffer(30)), C = new DataView(new ArrayBuffer(46));
+    put(L, [[0, 0x04034b50, 4], [4, 20, 2], [14, crc, 4], [18, bytes.length, 4], [22, bytes.length, 4], [26, nm.length, 2]]);
+    put(C, [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [16, crc, 4], [20, bytes.length, 4], [24, bytes.length, 4], [28, nm.length, 2], [42, off, 4]]);
+    parts.push(L, nm, bytes); central.push(C, nm); off += 30 + nm.length + bytes.length;
+  }
+  const size = central.reduce((t, p) => t + p.byteLength, 0), E = new DataView(new ArrayBuffer(22));
+  put(E, [[0, 0x06054b50, 4], [8, files.length, 2], [10, files.length, 2], [12, size, 4], [16, off, 4]]);
+  return new Blob([...parts, ...central, E]);
 }
-async function deliver(name, buf){
+async function deliver(name, bytes){              // name ends .stl or .zip
+  const zip = /\.zip$/.test(name);
   if(window.claude && window.claude.use){       // inside the Claude artifact viewer: downloads go through its save prompt
     const dl = await window.claude.use('downloads');
     if(dl){
-      try { await dl.save({filename: name.replace(/\.stl$/, '.zip'), data: zipStore(name, new Uint8Array(buf))}); }
+      try { await dl.save(zip ? {filename: name, data: bytes} : {filename: name.replace(/\.stl$/, '.zip'), data: zipFiles([{name, bytes}])}); }
       catch(e){ if(e && e.code !== 'declined') $('stlInfo').insertAdjacentText('beforeend', ` · Couldn't save here (${e.code || e}); use the GitHub copy of this page.`); }
       return;
     }
   }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], {type: 'model/stl'})); a.download = name;
+  const blob = bytes instanceof Blob ? bytes : new Blob([bytes], {type: 'model/stl'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
-window.__zip = zipStore;
-function toggleSTL(on){ $('stl').hidden = !on; $('bStl').setAttribute('aria-pressed', on); if(on) stlInfo(); }
+window.__zip = zipFiles;
+function toggleSTL(on){ $('stl').hidden = !on; $('bStl').setAttribute('aria-pressed', on); if(on) stlInfo(); else clearSeams(); }
 $('bStl').onclick = () => toggleSTL($('stl').hidden); $('bStlX').onclick = () => toggleSTL(false);
 $('bStlGo').onclick = saveSTL; stlIn.forEach(k => $(k).oninput = stlInfo);
-window.__makeSTL = () => makeSTL();               // for testing from the console
+window.__tiles = () => { const P = stlPlan(), z = stlGrid(P), t = []; for(let r = 0; r < P.rows; r++) for(let c = 0; c < P.cols; c++) t.push(makeTile(P, z, c, r)); return {P, t}; };
+window.__makeSTL = () => window.__tiles().t[0];   // for testing from the console
 
 // ---------- 2D map ----------
 function setPick(id, label){
