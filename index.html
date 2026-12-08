@@ -264,6 +264,7 @@ let loadTok = 0;                               // a newer load makes older ones 
 const stale = t => t !== loadTok;
 async function openSpot(id){
   const tok = ++loadTok, sp = spots.find(s => s.id === id) || spots[0];
+  $('mPhoto').textContent = 'Photo'; $('mPhoto').title = 'i';
   setPick(sp.id);
   load.style.display = ''; load.textContent = 'Loading lidar…';
   const d = JSON.parse(await (await fetchProgress(sp.data, 'Loading lidar')).text());
@@ -351,21 +352,41 @@ async function checkRes(sq){                   // what the elevation service wil
   return {m: 10, label: '10 m elevation only', note: 'Cliffs and drops will look smoothed, much like Google Earth.' +
     (lpc.length ? ` Lidar was flown here (${lpc[0].project}) but USGS hasn't published a 1 m model from it yet.` : '')};
 }
-async function fetchElev(sq, tok){
-  const n = sq.nx * sq.ny;
-  const url = `${ELEV}?${qs({bbox: [sq.L, sq.B, sq.L + sq.W, sq.B + sq.H].join(','), bboxSR: sq.u.epsg, imageSR: sq.u.epsg,
-    size: `${sq.nx},${sq.ny}`, format: 'bsq', pixelType: 'F32', interpolation: 'RSP_BilinearInterpolation', f: 'image'})}`;
-  let err;
-  for(let tries = 0; tries < 3; tries++){
-    try {
-      const r = await fetch(url), buf = await r.arrayBuffer();
-      if(r.ok && buf.byteLength >= n * 4) return buf;
-      err = new Error(`USGS elevation service answered ${r.status}`);
-    } catch(e){ err = e; }
-    if(stale(tok)) return null;
-    await new Promise(res => setTimeout(res, 1500));
-  }
-  throw err;
+const sleep = ms => new Promise(res => setTimeout(res, ms));
+async function fetchElev(sq, tok, onPart){      // big areas come in pieces (up to 4 at once), each retried on its own
+  const n = sq.nx * sq.ny, z = new Float32Array(n), ok = new Uint8Array(n);
+  const kx = Math.max(Math.ceil(sq.W / 15000), Math.ceil(sq.nx / 3000)), ky = Math.max(Math.ceil(sq.H / 15000), Math.ceil(sq.ny / 3000));
+  const jobs = [];
+  for(let a = 0; a < ky; a++) for(let b = 0; b < kx; b++)
+    jobs.push([Math.round(b * sq.nx / kx), Math.round((b + 1) * sq.nx / kx), Math.round(a * sq.ny / ky), Math.round((a + 1) * sq.ny / ky)]);
+  let done = 0, next = 0;
+  const one = async ([c0, c1, r0, r1]) => {    // columns c0..c1, rows r0..r1 counted from the north edge
+    const w = c1 - c0, h = r1 - r0, m = w * h;
+    const url = `${ELEV}?${qs({bbox: [sq.L + c0 * sq.d, sq.B + sq.H - r1 * sq.d, sq.L + c1 * sq.d, sq.B + sq.H - r0 * sq.d].join(','),
+      bboxSR: sq.u.epsg, imageSR: sq.u.epsg, size: `${w},${h}`, format: 'bsq', pixelType: 'F32', interpolation: 'RSP_BilinearInterpolation', f: 'image'})}`;
+    let err;
+    for(let t = 0; t < 5; t++){
+      try {
+        const r = await fetch(url), buf = await r.arrayBuffer();
+        if(r.ok && buf.byteLength >= m * 4){
+          const f = new Float32Array(buf.slice(0, m * 4)), mask = new Uint8Array(buf, m * 4), bits = mask.length >= m / 8;
+          for(let y = 0; y < h; y++) for(let x = 0; x < w; x++){
+            const i = y * w + x, j = (r0 + y) * sq.nx + c0 + x, v = f[i];
+            z[j] = v; ok[j] = (!bits || (mask[i >> 3] >> (7 - (i & 7))) & 1) && v > -1000 && v < 9000 ? 1 : 0;
+          }
+          if(onPart) onPart(++done, jobs.length);
+          return;
+        }
+        err = new Error(`USGS elevation service answered ${r.status}`);
+      } catch(e){ err = e; }
+      if(stale(tok)) return;
+      await sleep([2, 4, 8, 15][t] * 1000 || 0);
+    }
+    throw new Error(`USGS didn't send ${jobs.length > 1 ? 'part of ' : ''}the elevation after 5 tries (${err.message}). Its servers have bad minutes, more often for big areas; try again shortly, or pick a smaller area.`);
+  };
+  const worker = async () => { while(next < jobs.length && !stale(tok)) await one(jobs[next++]); };
+  await Promise.all(Array.from({length: Math.min(4, jobs.length)}, worker));
+  return stale(tok) ? null : {z, ok};
 }
 function fillGaps(z, ok, W, H){                // nearest real elevation into gaps (breadth-first)
   let q = [], bad = 0;
@@ -392,16 +413,28 @@ async function openLive(lat, lon, w, h, cell){
   const big = sq.nx * sq.ny > 2e6 || Math.max(sq.W, sq.H) > 1500;
   setPick('live', `Map pick · ${lat.toFixed(5)}, ${lon.toFixed(5)}`);
   load.style.display = '';
+  let parts = '';
+  $('mPhoto').textContent = 'Photo'; $('mPhoto').title = 'i';
   const tick = setInterval(() => { if(!stale(tok)) load.textContent =
-    `Asking USGS for elevation and photo… ${((performance.now() - t0) / 1000).toFixed(0)} s (${big ? 'big areas can take up to a minute' : 'first look at a spot can take 20 s'})`; }, 250);
+    `Asking USGS for elevation and photo… ${((performance.now() - t0) / 1000).toFixed(0)} s${parts} (${big ? 'big areas can take up to a minute' : 'first look at a spot can take 20 s'})`; }, 250);
   try {
-    const k = Math.min(1, 4000 * .6 / Math.max(sq.W, sq.H)), pw = Math.round(sq.W / .6 * k), ph = Math.round(sq.H / .6 * k);
-    const photoP = fetch(`${NAIP}?${qs({bbox: [sq.L, sq.B, sq.L + sq.W, sq.B + sq.H].join(','), bboxSR: sq.u.epsg, imageSR: sq.u.epsg,
-      size: `${pw},${ph}`, format: 'jpg', f: 'image'})}`).then(r => r.ok && /^image/.test(r.headers.get('content-type')) ? r.blob() : null).then(notBlank).catch(() => null);
-    const [buf, res, photo] = await Promise.all([fetchElev(sq, tok), checkRes(sq).catch(e => (console.warn('resolution check failed', e), null)), photoP]);
-    if(stale(tok) || !buf) return;
-    const n = sq.nx * sq.ny, z = new Float32Array(buf.slice(0, n * 4)), mask = new Uint8Array(buf, n * 4), ok = new Uint8Array(n);
-    for(let i = 0; i < n; i++) ok[i] = (mask.length < n / 8 || (mask[i >> 3] >> (7 - (i & 7))) & 1) && z[i] > -1000 && z[i] < 9000 ? 1 : 0;
+    const cap = Math.min(4000, Math.max(2048, 2 * Math.max(sq.nx, sq.ny)));   // photo pixels a side: plenty past the elevation grid
+    const k = Math.min(1, cap * .6 / Math.max(sq.W, sq.H)), pw = Math.round(sq.W / .6 * k), ph = Math.round(sq.H / .6 * k);
+    const photoURL = `${NAIP}?${qs({bbox: [sq.L, sq.B, sq.L + sq.W, sq.B + sq.H].join(','), bboxSR: sq.u.epsg, imageSR: sq.u.epsg,
+      size: `${pw},${ph}`, format: 'jpg', f: 'image'})}`;
+    const photoP = (async () => {               // the photo server has bad minutes too: retry in the background
+      for(let t = 0; t < 4 && !stale(tok); t++){
+        try { const r = await fetch(photoURL); if(r.ok && /^image/.test(r.headers.get('content-type'))) return notBlank(await r.blob()); } catch(e){}
+        await sleep([3, 8, 15][t] * 1000 || 0);
+      }
+      return null;
+    })().catch(() => null);
+    const resP = checkRes(sq).catch(e => (console.warn('resolution check failed', e), null));
+    const el = await fetchElev(sq, tok, (k, n) => parts = n > 1 ? ` · ${k} of ${n} pieces` : '');
+    if(stale(tok) || !el) return;
+    const res = await Promise.race([resP, sleep(15000).then(() => null)]);
+    const WAIT = {}, got = await Promise.race([photoP, sleep(3000).then(() => WAIT)]);   // don't hold the terrain for a slow photo
+    const photo = got === WAIT ? null : got, n = sq.nx * sq.ny, {z, ok} = el;
     if(!ok.some(v => v)) throw new Error('USGS has no elevation for this spot');
     fillGaps(z, ok, sq.nx, sq.ny);
     let zmin = Infinity, zmax = -Infinity;
@@ -410,6 +443,10 @@ async function openLive(lat, lon, w, h, cell){
     const d = {name: `Map pick · ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon, W: sq.nx, H: sq.ny, d: sq.d, zmin, zmax,
       corners: sq.corners, routes: [], res: res || {m: 0, label: 'Resolution not checked', note: 'the USGS catalog did not answer; open the map and click here to try again.'}, link: `#at=${lat.toFixed(6)},${lon.toFixed(6)},${Math.round(w)}x${Math.round(h)}${cell ? '@' + cell : ''}`};
     await build(d, z, photo);
+    if(got === WAIT){                           // the photo is still on its way: add it when it lands
+      $('mPhoto').textContent = 'Photo…'; $('mPhoto').title = 'The aerial photo is still loading';
+      photoP.then(b => { if(stale(tok)) return; $('mPhoto').textContent = 'Photo'; $('mPhoto').title = 'i'; if(b) setPhoto(b); });
+    }
   } finally { clearInterval(tick); }
 }
 
@@ -435,6 +472,16 @@ async function build(d, h, photo){
   mat.uniforms.zlo.value = d.zmin; mat.uniforms.zhi.value = d.zmax; mat.uniforms.z0.value = d.zmin;
   $('lgLo').textContent = `${d.zmin.toFixed(0)} m · ${(d.zmin * FT).toFixed(0)} ft`;
   $('lgHi').textContent = `${d.zmax.toFixed(0)} m · ${(d.zmax * FT).toFixed(0)} ft`;
+  await setPhoto(photo);
+  pts = []; last = 0; moving = false; snapR = Math.max(3, 2 * d.d);
+  const relief = d.zmax - d.zmin;              // contour step: 5 m, or coarser on big mountains
+  mat.uniforms.cint.value = [5, 10, 20, 25, 50, 100, 200, 500].find(v => relief / v <= 60) || 1000;
+  $('bCont').textContent = `${mat.uniforms.cint.value} m contours`;
+  const s = Math.max(S.Wm, S.Hm); camera.near = s / 5000; camera.far = s * 20; camera.updateProjectionMatrix();
+  home(); update(); if(!$('stl').hidden) stlInfo();
+  load.style.display = 'none';
+}
+async function setPhoto(photo){
   if(mat.uniforms.photo.value){ mat.uniforms.photo.value.dispose(); mat.uniforms.photo.value = null; }
   setMode('elev', false);
   if(photo){
@@ -444,13 +491,6 @@ async function build(d, h, photo){
       mat.uniforms.photo.value = t; URL.revokeObjectURL(url); res(); }, undefined, res));
   }
   setMode(surface, false);
-  pts = []; last = 0; moving = false; snapR = Math.max(3, 2 * d.d);
-  const relief = d.zmax - d.zmin;              // contour step: 5 m, or coarser on big mountains
-  mat.uniforms.cint.value = [5, 10, 20, 25, 50, 100, 200, 500].find(v => relief / v <= 60) || 1000;
-  $('bCont').textContent = `${mat.uniforms.cint.value} m contours`;
-  const s = Math.max(S.Wm, S.Hm); camera.near = s / 5000; camera.far = s * 20; camera.updateProjectionMatrix();
-  home(); update(); if(!$('stl').hidden) stlInfo();
-  load.style.display = 'none';
 }
 function home(){
   const s = Math.max(S.Wm, S.Hm), fx = S.Wm / 2, fy = S.Hm / 2;
@@ -959,7 +999,7 @@ async function deliver(name, bytes){              // name ends .stl or .zip
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
-window.__zip = zipFiles;
+window.__zip = zipFiles; window.__S = () => S;   // test hooks
 function toggleSTL(on){ $('stl').hidden = !on; $('bStl').setAttribute('aria-pressed', on); if(on) stlInfo(); else clearSeams(); }
 $('bStl').onclick = () => toggleSTL($('stl').hidden); $('bStlX').onclick = () => toggleSTL(false);
 $('bStlGo').onclick = saveSTL; stlIn.forEach(k => $(k).oninput = stlInfo);
