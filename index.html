@@ -1,0 +1,935 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canyon scouting 3D</title>
+<meta name="claude:search" content="Interactive 3D terrain viewer built from 1 m lidar with aerial photos draped on it, for scouting canyon descents. Rotate and zoom the landscape, click a chain of points down a canyon, and read the drop of every segment, the distances between the ends and a true-scale elevation profile. Works like a 3D measuring tool or a topographic route planner, with tabs for each area and saved routes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* VOICE: a field tool for a canyoneering team; calm, exact, night-dark so the terrain glows.
+   IDEA: the desktop lidar viewer, a surveyor's 3D measure on a topographic model.
+   PICTURE: the full-bleed rotatable terrain itself, with the route and its profile.
+   COLOUR and TYPE: slate-night ground, warm sandstone accent, point colours red/yellow/blue; Barlow.
+   LAYOUT: tabs on top, terrain fills the screen, readout left, profile bottom right; stacks on phones. */
+:root{color-scheme:dark;--bg:#14171c;--panel:rgba(20,23,29,.88);--line:rgba(255,255,255,.12);--ink:#ece6da;--mute:#9ea4ab;--acc:#e2894b;--a:#ff3b1f;--m:#ffd23f;--b:#2f7bff}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Barlow,system-ui,sans-serif;overflow:hidden}
+header{position:fixed;inset:0 0 auto 0;height:52px;display:flex;align-items:center;gap:18px;padding:0 16px;background:linear-gradient(#0e1014,rgba(14,16,20,.75));z-index:5;border-bottom:1px solid var(--line)}
+h1{font:600 19px/1 "Barlow Semi Condensed",Barlow,sans-serif;margin:0;white-space:nowrap}
+h1 span{color:var(--acc)}
+h1{flex:none}
+#nav{display:flex;gap:6px;align-items:center;flex:1;max-width:560px}
+#pick{flex:1;font:500 16px Barlow,sans-serif;color:var(--ink);background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 10px}
+#pick option{background:#14171c}
+#nav button{flex:none;width:40px;padding:0;font-size:18px}
+#pick:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#view{position:fixed;inset:52px 0 0 0}
+#view canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.panel{position:fixed;background:var(--panel);border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(6px);z-index:4}
+#read{top:64px;left:12px;width:370px;max-height:calc(100% - 150px);overflow:auto;padding:12px 14px}
+#read h2{font:600 15px/1.2 "Barlow Semi Condensed",sans-serif;margin:0 0 6px;color:var(--acc)}
+#read .ll{color:var(--mute);font-size:13px}
+.kv{display:grid;grid-template-columns:auto 1fr 1fr;gap:1px 12px;font-variant-numeric:tabular-nums;margin:6px 0 10px}
+.kv span:nth-child(3n+2),.kv span:nth-child(3n){text-align:right;white-space:nowrap}
+.kv span:nth-child(3n+1){color:var(--mute)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:14px}
+th{font-weight:500;color:var(--mute);text-align:right;padding:3px 4px;border-bottom:1px solid var(--line)}
+td{text-align:right;padding:3px 4px;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+tr.big td{color:var(--acc);font-weight:600}
+#routes{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+#routes button{font-size:14px;min-height:34px}
+#prof{right:12px;bottom:64px;width:min(460px,calc(100% - 24px));height:270px;padding:8px}
+#prof .fig{position:absolute;inset:8px}
+#prof canvas{width:100%;height:100%;display:block}
+#bar{left:12px;right:12px;bottom:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px;border-radius:12px}
+button{font:500 15px Barlow,sans-serif;color:var(--ink);background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:8px;padding:0 12px;min-height:40px;cursor:pointer}
+button:hover{background:rgba(255,255,255,.14)}
+button:focus-visible,#tabs a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(--acc)}
+#hint{color:var(--mute);font-size:13px;margin-left:auto;padding-right:6px}
+#mode{top:64px;right:12px;padding:6px;width:236px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+#legend{padding:8px 4px 2px}
+#legend .ramp{height:12px;border-radius:3px;background:linear-gradient(90deg,#30123b,#4662d7,#36aaf9,#1ae4b6,#72fe5e,#c8ef34,#faba39,#f66b19,#ca2a04,#7a0403)}
+#legend .ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums;margin-top:3px}
+#load{position:fixed;inset:52px 0 0 0;display:grid;place-items:center;color:var(--mute);z-index:3;pointer-events:none}
+#bMap{flex:none}
+#stl{top:64px;right:260px;width:280px;padding:12px 14px}
+#stl h2{font:600 15px/1.2 "Barlow Semi Condensed",sans-serif;margin:0 0 8px;color:var(--acc)}
+.form{display:grid;grid-template-columns:1fr 90px;gap:6px 10px;align-items:center;font-size:14px}
+.form input{font:500 15px Barlow,sans-serif;color:var(--ink);background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:8px;min-height:36px;padding:0 8px;width:100%;font-variant-numeric:tabular-nums}
+.form input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#stlInfo{font-size:13px;color:var(--mute);margin:10px 0 4px;font-variant-numeric:tabular-nums}
+#stl .btns{display:flex;gap:6px;margin-top:8px}
+#map{position:fixed;inset:52px 0 0 0;z-index:6;background:#1d2026}
+#map[hidden]{display:none}
+#map .leaflet-container{width:100%;height:100%;background:#1d2026;font:inherit;cursor:crosshair}
+#map .panel{position:absolute;z-index:1000}
+#mapui{top:12px;right:12px;width:290px;padding:10px;display:grid;gap:10px}
+#goto{display:flex;gap:6px}
+#goto input{flex:1;font:500 15px Barlow,sans-serif;color:var(--ink);background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 10px}
+#goto input:focus-visible,#mapui select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#mapui select{font:500 15px Barlow,sans-serif;color:var(--ink);background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 8px}
+#mapui select option{background:#14171c}
+.row{display:flex;align-items:center;gap:8px;font-size:14px}
+.row label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.key{display:grid;grid-template-columns:14px 1fr;gap:4px 8px;font-size:13px;color:var(--mute);align-items:center}
+.sw{width:14px;height:14px;border-radius:3px}
+#pickbox{left:12px;bottom:18px;width:min(380px,calc(100% - 24px));padding:12px 14px}
+#pickbox h2{font:600 15px/1.2 "Barlow Semi Condensed",sans-serif;margin:0 0 4px;color:var(--acc)}
+#pickbox p{margin:4px 0}
+#pickbox .ok{color:#5fd39a}#pickbox .warn{color:#f0b35a}
+#pickbox button{margin-top:6px}
+#bOpts{display:none}
+.pbHead{display:flex;align-items:flex-start;gap:8px}.pbHead h2{flex:1}
+#pickbox #bPbX{margin:0;min-height:30px;width:30px;padding:0;flex:none;font-size:18px;line-height:1}
+#pickbox details summary{cursor:pointer;color:var(--mute);font-size:13px;margin:4px 0;font-variant-numeric:tabular-nums}
+#pickbox details p{font-size:13px}
+.res{display:inline-block;font-size:12px;font-weight:600;padding:1px 7px;border-radius:9px;background:rgba(255,255,255,.1);margin-left:4px}
+.lab{position:fixed;transform:translate(-50%,-140%);font:600 13px Barlow,sans-serif;color:#fff;background:rgba(0,0,0,.55);padding:1px 6px;border-radius:5px;pointer-events:none;z-index:2}
+@media(max-width:760px){
+  body{overflow:auto}
+  #view{position:relative;inset:auto;margin-top:52px;height:62vh}
+  .panel{position:static;width:auto;max-height:none;margin:8px;border-radius:10px}
+  #prof{height:230px;position:relative}
+  #bar{margin:8px}
+  #hint{display:none}
+  #load{position:absolute;inset:52px 0 auto 0;height:62vh}
+  main{display:flex;flex-direction:column}
+  #mode{width:auto}
+  #mode{order:1}#stl{order:2;width:auto}#bar{order:3}#prof{order:4}#read{order:5}
+  #map{position:fixed}
+  #mapui{left:8px;right:8px;top:8px;width:auto;gap:6px;padding:6px}
+  #mapui .opt{display:none}
+  #mapui.open .row.opt{display:flex}#mapui.open .key.opt{display:grid}#mapui.open .hint.opt{display:block}
+  #bOpts{display:inline-block}
+  #goto input{min-width:0}
+  #pickbox{left:8px;right:52px;bottom:8px;width:auto;padding:8px 10px}
+  #pickbox h2{font-size:14px;margin:0}
+  #pickbox p{margin:2px 0;font-size:14px}
+  #pickbox #bOpen{width:100%}
+  h1{font-size:0}h1 span{font-size:19px}
+}
+</style>
+</head>
+<body>
+<header><h1>Canyon <span>scouting</span></h1><nav id="nav" aria-label="Canyons">
+  <button id="prev" aria-label="Previous canyon">‹</button><select id="pick" aria-label="Canyon"></select><button id="next" aria-label="Next canyon">›</button></nav>
+  <button id="bMap" aria-pressed="false" title="Pick any spot in the US on a map">Map</button></header>
+<section id="map" hidden aria-label="Map: pick a spot to open in 3D">
+  <div id="lmap"></div>
+  <div id="mapui" class="panel">
+    <form id="goto"><input id="gotoIn" placeholder="Paste lat, lon" aria-label="Latitude, longitude"><button>Go</button><button id="bOpts" type="button" aria-expanded="false" aria-controls="mapui">Options</button></form>
+    <div class="row opt"><div class="seg" role="group" aria-label="Base map" style="flex:1"><button id="bImg" aria-pressed="true" type="button">Imagery</button><button id="bTopo" aria-pressed="false" type="button">Topo</button></div></div>
+    <div class="row opt"><div class="seg" role="group" aria-label="Area shape" style="flex:1"><button id="bSq" aria-pressed="true" type="button">Square</button><button id="bBox" aria-pressed="false" type="button">Drag a box</button></div></div>
+    <div class="row opt"><span id="sizeWrap" style="display:flex;align-items:center;gap:6px"><label for="size">Size</label><select id="size"><option value="400">400 m</option><option value="600" selected>600 m</option><option value="1000">1 km</option><option value="2000">2 km</option><option value="3000">3 km</option><option value="5000">5 km</option><option value="10000">10 km</option><option value="20000">20 km</option></select></span>
+      <label for="detail" style="margin-left:auto">Detail</label><select id="detail" title="Ground distance between elevation points">
+        <option value="0" selected>Auto</option><option value="1">1 m</option><option value="2">2 m</option><option value="3">3 m</option>
+        <option value="5">5 m</option><option value="10">10 m</option><option value="20">20 m</option><option value="30">30 m</option></select></div>
+    <div class="row opt"><label><input type="checkbox" id="cCov" checked> Lidar coverage</label></div>
+    <div class="key opt" id="covKey"><span class="sw" style="background:#2fc47e"></span><span>1 m lidar: true cliff and drop heights</span>
+      <span class="sw" style="background:#3d8bff"></span><span>≈3 m (1/9″) elevation</span>
+      <span class="sw" style="background:#e0b23a"></span><span>Lidar flown; 1 m may be newer than this map, click to check</span>
+      <span class="sw" style="border:1px solid var(--line)"></span><span>No colour: 10 m only, drops get smoothed</span></div>
+    <div class="hint opt" id="mapHint" style="font-size:13px;color:var(--mute)"></div>
+  </div>
+  <div id="pickbox" class="panel" hidden aria-live="polite"></div>
+</section>
+<main>
+<div id="view"></div>
+<div id="mode" class="panel">
+  <div class="seg" role="group" aria-label="Surface"><button id="mPhoto" aria-pressed="true" title="i">Photo</button><button id="mElev" aria-pressed="false" title="i">Elevation</button></div>
+  <div id="legend" hidden><div class="ramp"></div><div class="ends"><span id="lgLo"></span><span id="lgHi"></span></div></div>
+</div>
+<div id="stl" class="panel" hidden aria-label="Export STL">
+  <h2>Export STL for printing</h2>
+  <div class="form">
+    <label for="sExag">Vertical exaggeration ×</label><input id="sExag" type="number" min="0.1" step="0.1" value="1">
+    <label for="sSize">Long edge, mm</label><input id="sSize" type="number" min="10" step="5" value="150">
+    <label for="sBase">Base under lowest point, mm</label><input id="sBase" type="number" min="0.5" step="0.5" value="3">
+    <label for="sDetail">Mesh spacing, mm</label><input id="sDetail" type="number" min="0.05" step="0.05" value="0.2">
+  </div>
+  <div id="stlInfo"></div>
+  <div class="btns"><button id="bStlGo">Download STL</button><button id="bStlX">Close</button></div>
+</div>
+<div id="load">Loading lidar…</div>
+<div id="bar" class="panel" role="toolbar" aria-label="Tools">
+  <button id="bUndo" title="u / Backspace">Undo</button>
+  <button id="bClear" title="x">Clear</button>
+  <button id="bMove" aria-pressed="false" title="m: next click moves the nearest point">Move point</button>
+  <button id="bLow" title="l: snap last point to lowest ground nearby">Snap low</button>
+  <button id="bHigh" title="h: snap last point to highest ground nearby">Snap high</button>
+  <button id="bCont" aria-pressed="false" title="k">5 m contours</button>
+  <button id="bHome" title="r">Reset view</button>
+  <button id="bCopy">Copy points</button>
+  <button id="bStl" aria-pressed="false" title="Export this square as a 3D-printable STL">STL</button>
+  <span id="hint">Click to add a point · drag to rotate · right-drag to pan · double-click to orbit there</span>
+</div>
+<section id="prof" class="panel" aria-label="Elevation profile" style="display:none"><div class="fig"><canvas id="pc"></canvas></div></section>
+<aside id="read" class="panel" aria-live="polite"></aside>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.11.0/proj4.js"></script>
+<script>
+{
+const FT = 3.28084, STEP = 0.25;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const view = $('view'), load = $('load');
+
+// ---------- three.js scene ----------
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1d2026);
+const camera = new THREE.PerspectiveCamera(30, 1, 1, 20000);
+camera.up.set(0, 0, 1);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.12;
+controls.maxPolarAngle = Math.PI * 0.49;
+const marks = new THREE.Group(); scene.add(marks);
+
+const mat = new THREE.ShaderMaterial({
+  uniforms: {photo: {value: null}, usePhoto: {value: 1}, cont: {value: 0}, cint: {value: 5}, zlo: {value: 0}, zhi: {value: 1}, z0: {value: 0}},
+  vertexShader: `varying vec3 vN; varying vec2 vUv; varying float vZ;
+    void main(){ vN = normal; vUv = uv; vZ = position.z;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform sampler2D photo; uniform float usePhoto, cont, cint, zlo, zhi, z0;
+    varying vec3 vN; varying vec2 vUv; varying float vZ;
+    vec3 ramp(float x){            // "turbo" heat map, polynomial fit (Google, Apache-2.0)
+      x = clamp(x, 0., 1.); vec4 v4 = vec4(1., x, x*x, x*x*x); vec2 v2 = v4.zw * v4.z;
+      return clamp(vec3(
+        dot(v4, vec4(0.13572138, 4.61539260, -42.66032258, 132.13108234)) + dot(v2, vec2(-152.94239396, 59.28637943)),
+        dot(v4, vec4(0.09140261, 2.19418839, 4.84296658, -14.18503333)) + dot(v2, vec2(4.27729857, 2.82956604)),
+        dot(v4, vec4(0.10667330, 12.64194608, -60.58204836, 110.36276771)) + dot(v2, vec2(-89.90310912, 27.34824973))), 0., 1.); }
+    void main(){
+      vec3 n = normalize(vN); vec3 L = normalize(vec3(-.45,-.55,.75));
+      float diff = max(dot(n,L),0.);
+      vec3 col = usePhoto > .5 ? texture2D(photo, vUv).rgb * (.62 + .5*diff)
+                               : ramp((vZ+z0-zlo)/(zhi-zlo)) * (.32 + .78*diff);
+      float e = (vZ + z0) / cint; float f = abs(fract(e - .5) - .5) / max(fwidth(e), 1e-4);
+      col = mix(col, vec3(.04), (1. - min(f, 1.)) * .6 * cont);
+      gl_FragColor = vec4(col, 1.); }`
+});
+mat.extensions.derivatives = true;
+
+let S = null, terrain = null, pts = [], last = 0, moving = false, snapR = 3, spots = [], recent = [];
+let surface = 'photo';                         // 'photo' or 'elev'; kept across canyons and visits
+try { if(localStorage.getItem('surface') === 'elev') surface = 'elev'; } catch(e){}
+function setMode(m, chosen){
+  if(chosen){ surface = m; try { localStorage.setItem('surface', m); } catch(e){} }
+  const photo = m === 'photo' && !!mat.uniforms.photo.value;
+  mat.uniforms.usePhoto.value = photo ? 1 : 0;
+  $('mPhoto').setAttribute('aria-pressed', photo); $('mElev').setAttribute('aria-pressed', !photo);
+  $('mPhoto').disabled = !mat.uniforms.photo.value;
+  $('legend').hidden = photo;
+}
+
+function resize(){
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);
+
+// ---------- data ----------
+async function fetchProgress(url, label){
+  const r = await fetch(url); if(!r.ok) throw new Error(url + ': ' + r.status);
+  const rd = r.body.getReader(); let got = 0, parts = [];
+  for(;;){ const {done, value} = await rd.read(); if(done) break; parts.push(value); got += value.length;
+    load.textContent = `${label} ${(got/1e6).toFixed(1)} MB`; }
+  return new Blob(parts);
+}
+let loadTok = 0;                               // a newer load makes older ones give up quietly
+const stale = t => t !== loadTok;
+async function openSpot(id){
+  const tok = ++loadTok, sp = spots.find(s => s.id === id) || spots[0];
+  setPick(sp.id);
+  load.style.display = ''; load.textContent = 'Loading lidar…';
+  const d = JSON.parse(await (await fetchProgress(sp.data, 'Loading lidar')).text());
+  if(stale(tok)) return;
+  const raw = Uint8Array.from(atob(d.z), c => c.charCodeAt(0));
+  const q = new Uint16Array(raw.buffer);
+  const h = new Float32Array(d.W * d.H);
+  for(let i = 0; i < h.length; i++) h[i] = q[i] / 100;     // metres above zmin
+  d.res = {m: 1, label: '1 m lidar', good: true}; d.link = null;
+  const photo = sp.photo ? await fetchProgress(sp.photo, 'Loading aerial photo') : null;
+  if(stale(tok)) return;
+  await build(d, h, photo);
+}
+
+// ---------- any spot in the US, straight from USGS ----------
+const ELEV = 'https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage';
+const NAIP = 'https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage';
+const IDX = 'https://index.nationalmap.gov/arcgis/rest/services/3DEPElevationIndex/MapServer';
+function utmFor(lat, lon){                     // NAD83 UTM, the grid the 1 m lidar models are cut on
+  const z = Math.min(23, Math.max(1, Math.floor((lon + 180) / 6) + 1));
+  const def = `+proj=utm +zone=${z} +ellps=GRS80 +towgs84=0,0,0 +units=m +no_defs`;
+  return {epsg: 26900 + z, fwd: (lo, la) => proj4('EPSG:4326', def, [lo, la]), inv: (x, y) => proj4(def, 'EPSG:4326', [x, y])};
+}
+const SMOOTH_PTS = 1.5e6, MAX_PTS = 6e6, MAX_SIDE = 8000;   // points: smooth on phones / browser limit; USGS max pixels a side
+function autoCell(w, h){                       // full 1 m lidar up to 1.2 km across, then coarser to stay near 1.4 M points
+  const l = Math.max(w, h); return l <= 1200 ? 1 : Math.ceil(l / 1200 * 10) / 10;
+}
+function boxAt(lat, lon, w, h, cell){          // whole-metre corner so 1 m cells land exactly on the lidar grid
+  const u = utmFor(lat, lon), [x, y] = u.fwd(lon, lat);
+  const d = cell || autoCell(w, h), nx = Math.max(2, Math.round(w / d)), ny = Math.max(2, Math.round(h / d));
+  const W = nx * d, H = ny * d, L = Math.round(x - W / 2), B = Math.round(y - H / 2);
+  const ll = (X, Y) => { const [lo, la] = u.inv(X, Y); return [la, lo]; };
+  return {u, L, B, W, H, nx, ny, d, auto: !cell, lat, lon, corners: [ll(L, B), ll(L + W, B), ll(L, B + H), ll(L + W, B + H)]};
+}
+const boxOK = sq => sq.nx * sq.ny <= MAX_PTS && sq.nx <= MAX_SIDE && sq.ny <= MAX_SIDE;
+const qs = o => new URLSearchParams(o).toString();
+async function getJSON(url){                   // USGS gateways time out now and then; try a few times
+  let err;
+  for(let t = 0; t < 3; t++){
+    try { const r = await fetch(url); if(r.ok) return await r.json(); err = new Error('USGS answered ' + r.status); }
+    catch(e){ err = e; }
+    await new Promise(res => setTimeout(res, 1000 * (t + 1)));
+  }
+  throw err;
+}
+async function idxQuery(sq, layer, rel, fields){
+  const env = {xmin: sq.L, ymin: sq.B, xmax: sq.L + sq.W, ymax: sq.B + sq.H, spatialReference: {wkid: sq.u.epsg}};
+  const p = {geometry: JSON.stringify(env), geometryType: 'esriGeometryEnvelope', spatialRel: rel, returnGeometry: false, f: 'json'};
+  if(fields) p.outFields = fields; else p.returnCountOnly = true;
+  const r = await getJSON(`${IDX}/${layer}/query?${qs(p)}`);
+  if(r.error) throw new Error(r.error.message);
+  return fields ? r.features.map(f => f.attributes) : r.count;
+}
+function inRings(x, y, rings){                  // even-odd point in polygon
+  let inside = false;
+  for(const r of rings) for(let i = 0, j = r.length - 1; i < r.length; j = i++){
+    const [xi, yi] = r[i], [xj, yj] = r[j];
+    if((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+async function checkRes(sq){                   // what the elevation service will actually mosaic under this square
+  const env = {xmin: sq.L, ymin: sq.B, xmax: sq.L + sq.W, ymax: sq.B + sq.H, spatialReference: {wkid: sq.u.epsg}};
+  const r = await getJSON(`${ELEV.replace('exportImage', 'query')}?${qs({geometry: JSON.stringify(env), geometryType: 'esriGeometryEnvelope',
+    spatialRel: 'esriSpatialRelIntersects', where: 'Category=1 AND LowPS<6', outFields: 'Name,LowPS,StartDate,EndDate',
+    returnGeometry: true, outSR: sq.u.epsg, geometryPrecision: 0, f: 'json'})}`);
+  if(r.error) throw new Error(r.error.message);
+  const cover = ps => {                        // share of the square covered by rasters this fine
+    const fs = r.features.filter(f => f.attributes.LowPS <= ps); let hit = 0;
+    for(let i = 0; i < 20; i++) for(let j = 0; j < 20; j++){
+      const x = sq.L + (i + .5) / 20 * sq.W, y = sq.B + (j + .5) / 20 * sq.H;
+      if(fs.some(f => inRings(x, y, f.geometry.rings))) hit++; }
+    return {frac: hit / 400, fs};
+  };
+  const yr = fs => { const y = fs.flatMap(f => [String(f.attributes.StartDate).slice(0, 4), String(f.attributes.EndDate).slice(0, 4)]).filter(v => /^\d{4}$/.test(v)).sort();
+    return y.length ? (y[0] === y.at(-1) ? y[0] : `${y[0]}–${y.at(-1)}`) : ''; };
+  const one = cover(1.5), mid = cover(5.5);
+  const names = [...new Set(one.fs.map(f => f.attributes.Name))].slice(0, 2).join(', ');
+  if(one.frac > .99) return {m: 1, label: '1 m lidar', good: true, note: `${names}${yr(one.fs) ? ' · flown ' + yr(one.fs) : ''}`};
+  if(one.frac > 0) return {m: 1, label: `1 m lidar on ${Math.round(one.frac * 100)}% of it`, note: 'The rest of the area is coarser, so drops there look smoothed.'};
+  if(mid.frac > .99){ const ps = Math.max(...mid.fs.map(f => f.attributes.LowPS));
+    return {m: ps, label: `≈${Math.round(ps)} m elevation`, note: 'Good overall shapes; short drops will be softened.'}; }
+  let lpc = [];
+  try { lpc = await idxQuery(sq, 24, 'esriSpatialRelIntersects', 'project'); } catch(e){}
+  return {m: 10, label: '10 m elevation only', note: 'Cliffs and drops will look smoothed, much like Google Earth.' +
+    (lpc.length ? ` Lidar was flown here (${lpc[0].project}) but USGS hasn't published a 1 m model from it yet.` : '')};
+}
+async function fetchElev(sq, tok){
+  const n = sq.nx * sq.ny;
+  const url = `${ELEV}?${qs({bbox: [sq.L, sq.B, sq.L + sq.W, sq.B + sq.H].join(','), bboxSR: sq.u.epsg, imageSR: sq.u.epsg,
+    size: `${sq.nx},${sq.ny}`, format: 'bsq', pixelType: 'F32', interpolation: 'RSP_BilinearInterpolation', f: 'image'})}`;
+  let err;
+  for(let tries = 0; tries < 3; tries++){
+    try {
+      const r = await fetch(url), buf = await r.arrayBuffer();
+      if(r.ok && buf.byteLength >= n * 4) return buf;
+      err = new Error(`USGS elevation service answered ${r.status}`);
+    } catch(e){ err = e; }
+    if(stale(tok)) return null;
+    await new Promise(res => setTimeout(res, 1500));
+  }
+  throw err;
+}
+function fillGaps(z, ok, W, H){                // nearest real elevation into gaps (breadth-first)
+  let q = [], bad = 0;
+  for(let i = 0; i < z.length; i++) if(ok[i]) q.push(i); else bad++;
+  if(!bad) return 0;
+  for(let k = 0; k < q.length; k++){
+    const i = q[k], r = i / W | 0, c = i % W;
+    for(const j of [c > 0 ? i - 1 : -1, c < W - 1 ? i + 1 : -1, r > 0 ? i - W : -1, r < H - 1 ? i + W : -1])
+      if(j >= 0 && !ok[j]){ ok[j] = 1; z[j] = z[i]; q.push(j); }
+  }
+  return bad;
+}
+async function notBlank(blob){               // outside NAIP coverage the service sends a flat black picture
+  if(!blob) return null;
+  const bm = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = c.height = 32;
+  const g = c.getContext('2d'); g.drawImage(bm, 0, 0, 32, 32);
+  const px = g.getImageData(0, 0, 32, 32).data; let lo = 765, hi = 0;
+  for(let i = 0; i < px.length; i += 4){ const v = px[i] + px[i+1] + px[i+2]; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  return hi - lo < 12 ? null : blob;
+}
+async function openLive(lat, lon, w, h, cell){
+  const tok = ++loadTok, sq = boxAt(lat, lon, w, h, cell), t0 = performance.now();
+  if(!boxOK(sq)) throw new Error(`${sq.nx} × ${sq.ny} points is more than a browser can handle; pick coarser detail or a smaller area`);
+  const big = sq.nx * sq.ny > 2e6 || Math.max(sq.W, sq.H) > 1500;
+  setPick('live', `Map pick · ${lat.toFixed(5)}, ${lon.toFixed(5)}`);
+  load.style.display = '';
+  const tick = setInterval(() => { if(!stale(tok)) load.textContent =
+    `Asking USGS for elevation and photo… ${((performance.now() - t0) / 1000).toFixed(0)} s (${big ? 'big areas can take up to a minute' : 'first look at a spot can take 20 s'})`; }, 250);
+  try {
+    const k = Math.min(1, 4000 * .6 / Math.max(sq.W, sq.H)), pw = Math.round(sq.W / .6 * k), ph = Math.round(sq.H / .6 * k);
+    const photoP = fetch(`${NAIP}?${qs({bbox: [sq.L, sq.B, sq.L + sq.W, sq.B + sq.H].join(','), bboxSR: sq.u.epsg, imageSR: sq.u.epsg,
+      size: `${pw},${ph}`, format: 'jpg', f: 'image'})}`).then(r => r.ok && /^image/.test(r.headers.get('content-type')) ? r.blob() : null).then(notBlank).catch(() => null);
+    const [buf, res, photo] = await Promise.all([fetchElev(sq, tok), checkRes(sq).catch(e => (console.warn('resolution check failed', e), null)), photoP]);
+    if(stale(tok) || !buf) return;
+    const n = sq.nx * sq.ny, z = new Float32Array(buf.slice(0, n * 4)), mask = new Uint8Array(buf, n * 4), ok = new Uint8Array(n);
+    for(let i = 0; i < n; i++) ok[i] = (mask.length < n / 8 || (mask[i >> 3] >> (7 - (i & 7))) & 1) && z[i] > -1000 && z[i] < 9000 ? 1 : 0;
+    if(!ok.some(v => v)) throw new Error('USGS has no elevation for this spot');
+    fillGaps(z, ok, sq.nx, sq.ny);
+    let zmin = Infinity, zmax = -Infinity;
+    for(const v of z){ if(v < zmin) zmin = v; if(v > zmax) zmax = v; }
+    for(let i = 0; i < n; i++) z[i] -= zmin;
+    const d = {name: `Map pick · ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon, W: sq.nx, H: sq.ny, d: sq.d, zmin, zmax,
+      corners: sq.corners, routes: [], res: res || {m: 0, label: 'Resolution not checked', note: 'the USGS catalog did not answer; open the map and click here to try again.'}, link: `#at=${lat.toFixed(6)},${lon.toFixed(6)},${Math.round(w)}x${Math.round(h)}${cell ? '@' + cell : ''}`};
+    await build(d, z, photo);
+  } finally { clearInterval(tick); }
+}
+
+async function build(d, h, photo){
+  const W = d.W, H = d.H;
+  S = {...d, h, Wm: W * d.d, Hm: H * d.d};
+  if(terrain){ scene.remove(terrain); terrain.geometry.dispose(); }
+  const pos = new Float32Array(W * H * 3), uv = new Float32Array(W * H * 2);
+  for(let r = 0; r < H; r++) for(let c = 0; c < W; c++){
+    const i = r * W + c, x = (c + .5) * d.d, y = S.Hm - (r + .5) * d.d;
+    pos.set([x, y, h[i]], i * 3); uv.set([x / S.Wm, y / S.Hm], i * 2);
+  }
+  const idx = new Uint32Array((W - 1) * (H - 1) * 6); let k = 0;
+  for(let r = 0; r < H - 1; r++) for(let c = 0; c < W - 1; c++){
+    const a = r * W + c, b = a + 1, e = a + W, f = e + 1;
+    idx[k++] = a; idx[k++] = e; idx[k++] = b; idx[k++] = b; idx[k++] = e; idx[k++] = f;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals();
+  terrain = new THREE.Mesh(g, mat); scene.add(terrain);
+  mat.uniforms.zlo.value = d.zmin; mat.uniforms.zhi.value = d.zmax; mat.uniforms.z0.value = d.zmin;
+  $('lgLo').textContent = `${d.zmin.toFixed(0)} m · ${(d.zmin * FT).toFixed(0)} ft`;
+  $('lgHi').textContent = `${d.zmax.toFixed(0)} m · ${(d.zmax * FT).toFixed(0)} ft`;
+  if(mat.uniforms.photo.value){ mat.uniforms.photo.value.dispose(); mat.uniforms.photo.value = null; }
+  setMode('elev', false);
+  if(photo){
+    const url = URL.createObjectURL(photo);
+    await new Promise(res => new THREE.TextureLoader().load(url, t => {
+      t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      mat.uniforms.photo.value = t; URL.revokeObjectURL(url); res(); }, undefined, res));
+  }
+  setMode(surface, false);
+  pts = []; last = 0; moving = false; snapR = Math.max(3, 2 * d.d);
+  const relief = d.zmax - d.zmin;              // contour step: 5 m, or coarser on big mountains
+  mat.uniforms.cint.value = [5, 10, 20, 25, 50, 100, 200, 500].find(v => relief / v <= 60) || 1000;
+  $('bCont').textContent = `${mat.uniforms.cint.value} m contours`;
+  const s = Math.max(S.Wm, S.Hm); camera.near = s / 5000; camera.far = s * 20; camera.updateProjectionMatrix();
+  home(); update(); if(!$('stl').hidden) stlInfo();
+  load.style.display = 'none';
+}
+function home(){
+  const s = Math.max(S.Wm, S.Hm), fx = S.Wm / 2, fy = S.Hm / 2;
+  const sorted = Float32Array.from(S.h).sort(), zc = sorted[sorted.length >> 1];
+  const k = Math.max(1, 1.1 / camera.aspect);           // back off on tall, narrow screens
+  camera.position.set(fx, fy - 1.25 * s * k, zc + 1.05 * s * k);
+  controls.target.set(fx, fy, zc); controls.update();
+}
+
+// ---------- geometry ----------
+function elev(x, y){
+  const {W, H, d, h} = S;
+  let c = x / d - .5, r = (S.Hm - y) / d - .5;
+  c = Math.min(Math.max(c, 0), W - 1.001); r = Math.min(Math.max(r, 0), H - 1.001);
+  const c0 = c | 0, r0 = r | 0, fc = c - c0, fr = r - r0, i = r0 * W + c0;
+  return h[i] * (1-fc) * (1-fr) + h[i+1] * fc * (1-fr) + h[i+W] * (1-fc) * fr + h[i+W+1] * fc * fr;
+}
+function latlon(x, y){
+  const u = x / S.Wm, v = y / S.Hm, [sw, se, nw, ne] = S.corners;
+  const f = k => sw[k]*(1-u)*(1-v) + se[k]*u*(1-v) + nw[k]*(1-u)*v + ne[k]*u*v;
+  return [f(0), f(1)];
+}
+const Z = p => p[2] + S.zmin;     // true elevation of a stored point
+function pick(ev){
+  const rc = renderer.domElement.getBoundingClientRect();
+  const m = new THREE.Vector2((ev.clientX - rc.left) / rc.width * 2 - 1, -(ev.clientY - rc.top) / rc.height * 2 + 1);
+  const ray = new THREE.Raycaster(); ray.setFromCamera(m, camera);
+  const o = ray.ray.origin, dir = ray.ray.direction, st = S.d * .5, tmax = camera.position.distanceTo(controls.target) * 6 + 4 * Math.max(S.Wm, S.Hm);
+  let prev = 0;
+  for(let t = 0; t < tmax; t += st){
+    const x = o.x + dir.x * t, y = o.y + dir.y * t, z = o.z + dir.z * t;
+    if(x < 0 || y < 0 || x > S.Wm || y > S.Hm){ prev = t; continue; }
+    if(z <= elev(x, y)){
+      let a = prev, b = t;
+      for(let i = 0; i < 30; i++){ const mid = (a + b) / 2, X = o.x + dir.x * mid, Y = o.y + dir.y * mid;
+        if(o.z + dir.z * mid <= elev(X, Y)) b = mid; else a = mid; }
+      const X = o.x + dir.x * b, Y = o.y + dir.y * b; return [X, Y, o.z + dir.z * b];
+    }
+    prev = t;
+  }
+  return null;
+}
+function samples(extend){
+  const s = [], z = [], vs = [0]; let ch = 0;
+  const ext = (p, q, rev) => { const dx = p[0]-q[0], dy = p[1]-q[1], L = Math.hypot(dx, dy); if(!L) return;
+    const e = Math.max(10, .15 * L), out = [];
+    for(let t = STEP; t < e; t += STEP) out.push([t, elev(p[0] + dx/L*t, p[1] + dy/L*t)]);
+    return rev ? out.reverse().map(([t, h]) => [-t, h]) : out; };
+  if(extend) for(const [t, h] of ext(pts[0], pts[1], true) || []){ s.push(t); z.push(h); }
+  for(let i = 0; i < pts.length - 1; i++){
+    const a = pts[i], b = pts[i+1], L = Math.hypot(b[0]-a[0], b[1]-a[1]), n = Math.max(2, (L / STEP | 0) + 1);
+    for(let j = 0; j < n; j++){ const t = j / (n - 1);
+      s.push(ch + t * L); z.push(j === 0 ? a[2] : j === n - 1 ? b[2] : elev(a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t)); }
+    ch += L; vs.push(ch);
+  }
+  if(extend) for(const [t, h] of ext(pts.at(-1), pts.at(-2), false) || []){ s.push(ch + t); z.push(h); }
+  return {s, z, vs};
+}
+function measure(){
+  if(pts.length < 2) return null;
+  const A = pts[0], B = pts.at(-1), dE = B[0]-A[0], dN = B[1]-A[1], dZ = B[2]-A[2], plan = Math.hypot(dE, dN);
+  let cum = 0, pp = 0; const segs = [];
+  for(let i = 1; i < pts.length; i++){
+    const a = pts[i-1], b = pts[i], p = Math.hypot(b[0]-a[0], b[1]-a[1]), dz = b[2]-a[2];
+    cum += dz; pp += p; segs.push({i, p, dz, cum, ang: Math.atan2(dz, p) * 180 / Math.PI});
+  }
+  const {s, z} = samples(false); let surf = 0;
+  for(let i = 1; i < s.length; i++) surf += Math.hypot(s[i]-s[i-1], z[i]-z[i-1]);
+  return {dE, dN, dZ, plan, EZ: Math.hypot(dE, dZ), NZ: Math.hypot(dN, dZ), d3: Math.hypot(plan, dZ),
+    ang: Math.atan2(dZ, plan) * 180 / Math.PI, brg: (Math.atan2(dE, dN) * 180 / Math.PI + 360) % 360, segs, pp, surf};
+}
+
+// ---------- drawing ----------
+const col = i => i === 0 ? 0xff3b1f : (i === pts.length - 1 && pts.length > 1 ? 0x2f7bff : 0xffd23f);
+function rod(p, q, r, color){
+  const a = new THREE.Vector3(...p), b = new THREE.Vector3(...q), L = a.distanceTo(b);
+  if(L < 1e-3) return;
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, L, 10), new THREE.MeshBasicMaterial({color}));
+  m.position.copy(a).add(b).multiplyScalar(.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+  marks.add(m);
+}
+let labels = [];
+function update(){
+  marks.children.slice().forEach(o => { marks.remove(o); o.geometry.dispose(); o.material.dispose(); });
+  labels.forEach(l => l.remove()); labels = [];
+  const rm = Math.max(.4, Math.max(S.Wm, S.Hm) / 500);
+  pts.forEach((p, i) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(rm, 18, 12), new THREE.MeshBasicMaterial({color: col(i)}));
+    m.position.set(...p); marks.add(m);
+    const l = document.createElement('div'); l.className = 'lab'; l.textContent = i + 1; document.body.appendChild(l); labels.push(l);
+  });
+  for(let i = 1; i < pts.length; i++) rod(pts[i-1], pts[i], rm * .3, 0xffffff);
+  if(pts.length === 2){
+    const [a, b] = pts, c1 = [b[0], a[1], a[2]], c2 = [b[0], b[1], a[2]];
+    rod(a, c1, rm * .3, 0xff4040); rod(c1, c2, rm * .3, 0x39d353); rod(c2, b, rm * .3, 0x3d8bff);
+  }
+  if(pts.length){
+    const g = new THREE.BufferGeometry().setFromPoints(Array.from({length: 49}, (_, k) =>
+      new THREE.Vector3(pts[last][0] + snapR * Math.cos(k / 48 * 2 * Math.PI), pts[last][1] + snapR * Math.sin(k / 48 * 2 * Math.PI), pts[last][2] + .1)));
+    marks.add(new THREE.Line(g, new THREE.LineBasicMaterial({color: 0xffee55})));
+  }
+  $('bMove').setAttribute('aria-pressed', moving);
+  readout(); drawProfile();
+}
+const mft = (v, d = 1) => `<span>${v.toFixed(d)} m</span><span>${(v * FT).toFixed(0)} ft</span>`;
+function readout(){
+  const R = measure(), n = pts.length;
+  let h = `<h2>${esc(S.name)}</h2>`;
+  if(S.routes.length) h += `<div id="routes">${S.routes.map((r, i) => `<button data-r="${i}">${esc(r.name)}</button>`).join('')}</div>`;
+  if(S.res.m !== 1 || !S.res.good && S.link) h += `<p style="color:#f0b35a">${esc(S.res.label)}. ${esc(S.res.note || '')}</p>`;
+  if(!n) h += `<p>Click points down the route, top to bottom. Each click adds the next point.</p><p class="ll">Snap radius ${snapR.toFixed(1)} m · ${esc(S.res.label)}${S.res.good && S.res.note ? ' (' + esc(S.res.note) + ')' : ''}${S.d > 1.01 ? ` · shown at ${S.d.toFixed(1)} m cells; pick finer detail or a smaller area on the map for more` : ''} · ${S.lat.toFixed(5)}, ${S.lon.toFixed(5)}${S.link ? ` · <a href="${S.link}" style="color:var(--acc)">link to this area</a>` : ''}</p>`;
+  if(n === 1){ const [la, lo] = latlon(...pts[0]); h += `<p>1 · ${la.toFixed(6)}, ${lo.toFixed(6)}<br>${Z(pts[0]).toFixed(1)} m · ${(Z(pts[0]) * FT).toFixed(0)} ft</p><p class="ll">Click the next point.</p>`; }
+  if(R){
+    const [la, lo] = latlon(...pts[0]), [lb, ob] = latlon(...pts.at(-1));
+    h += `<div class="ll">1 · ${la.toFixed(6)}, ${lo.toFixed(6)} · ${Z(pts[0]).toFixed(1)} m<br>${n} · ${lb.toFixed(6)}, ${ob.toFixed(6)} · ${Z(pts.at(-1)).toFixed(1)} m</div>
+    <div class="kv"><span>Δ East</span>${mft(R.dE)}<span>Δ North</span>${mft(R.dN)}<span>Δ Vertical</span>${mft(R.dZ)}
+    <span>Plan (E–N)</span>${mft(R.plan)}<span>Looking N (E–Z)</span>${mft(R.EZ)}<span>Looking E (N–Z)</span>${mft(R.NZ)}
+    <span>Straight 3D</span>${mft(R.d3)}<span>Angle · bearing</span><span>${R.ang.toFixed(1)}°</span><span>${R.brg.toFixed(0)}°</span>
+    ${n > 2 ? `<span>Path, plan</span>${mft(R.pp)}` : ''}<span>Over the ground</span>${mft(R.surf)}</div>
+    <table><thead><tr><th>Seg</th><th>Plan m</th><th>Drop m</th><th>Drop ft</th><th>Angle</th><th>Total ft</th></tr></thead><tbody>
+    ${R.segs.map(s => `<tr class="${Math.abs(s.ang) > 60 && Math.abs(s.dz) > 5 ? 'big' : ''}"><td>${s.i}–${s.i + 1}</td><td>${s.p.toFixed(1)}</td><td>${s.dz.toFixed(1)}</td><td>${(s.dz * FT).toFixed(0)}</td><td>${s.ang.toFixed(0)}°</td><td>${(s.cum * FT).toFixed(0)}</td></tr>`).join('')}
+    </tbody></table><p class="ll">Orange rows: steeper than 60° and more than 5 m — likely rappels.${n === 2 ? ' Red, green and blue lines show Δ East, North, Vertical.' : ''}</p>`;
+  }
+  if(moving) h += `<p style="color:var(--acc)">Next click moves the nearest point.</p>`;
+  $('read').innerHTML = h;
+  $('read').querySelectorAll('[data-r]').forEach(b => b.onclick = () => {
+    pts = S.routes[+b.dataset.r].pts.map(p => [p[0], p[1], p[2] - S.zmin]); last = pts.length - 1; update(); });
+}
+const pc = $('pc');
+function drawProfile(){
+  $('prof').style.display = pts.length < 2 ? 'none' : '';
+  const W = pc.clientWidth, H = pc.clientHeight, dpr = Math.min(devicePixelRatio, 2);
+  pc.width = W * dpr; pc.height = H * dpr; const g = pc.getContext('2d'); g.scale(dpr, dpr);
+  g.clearRect(0, 0, W, H); g.font = '13px Barlow, sans-serif'; g.fillStyle = '#9ea4ab';
+  const R = measure();
+  if(!S || !R || R.pp < .1){ g.fillText('Profile appears after two points', 12, 22); return; }
+  const {s, z, vs} = samples(true), L = 46, T = 26, pw = W - L - 12, ph = H - T - 28;
+  const zt = z.map(v => v + S.zmin), zlo = Math.min(...zt), zhi = Math.max(...zt);
+  const mpp = Math.max((s.at(-1) - s[0]) / pw, (zhi - zlo) * 1.1 / ph);       // same m per pixel both ways: true 1:1
+  const xc = (s[0] + s.at(-1)) / 2, zc = (zlo + zhi) / 2;
+  const X = v => L + pw / 2 + (v - xc) / mpp, Y = v => T + ph / 2 - (v - zc) / mpp;
+  const span = Math.max(pw, ph) * mpp, stepM = [5, 10, 20, 25, 50, 100, 200].find(v => span / v <= 8) || 500;
+  g.strokeStyle = 'rgba(255,255,255,.08)'; g.lineWidth = 1; g.textAlign = 'right';
+  for(let v = Math.ceil((zc - ph / 2 * mpp) / stepM) * stepM; Y(v) > T; v += stepM){
+    g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(L + pw, Y(v)); g.stroke(); g.fillText(v, L - 6, Y(v) + 4); }
+  g.textAlign = 'center';
+  for(let v = Math.ceil((xc - pw / 2 * mpp) / stepM) * stepM; X(v) < L + pw; v += stepM){
+    g.beginPath(); g.moveTo(X(v), T); g.lineTo(X(v), T + ph); g.stroke(); g.fillText(v, X(v), T + ph + 16); }
+  g.save(); g.beginPath(); g.rect(L, T, pw, ph); g.clip();
+  const line = (from, to, color, w) => { g.strokeStyle = color; g.lineWidth = w; g.beginPath();
+    for(let i = from; i < to; i++){ const x = X(s[i]), y = Y(z[i] + S.zmin); i === from ? g.moveTo(x, y) : g.lineTo(x, y); } g.stroke(); };
+  const i0 = s.findIndex(v => v >= 0), i1 = s.findLastIndex(v => v <= vs.at(-1)) + 1;
+  g.fillStyle = 'rgba(226,137,75,.12)'; g.beginPath(); g.moveTo(X(s[i0]), T + ph);
+  for(let i = i0; i < i1; i++) g.lineTo(X(s[i]), Y(z[i] + S.zmin)); g.lineTo(X(s[i1 - 1]), T + ph); g.fill();
+  line(0, s.length, '#6b7178', 1.5); line(i0, i1, '#ece6da', 2.5);
+  vs.forEach((v, i) => { g.fillStyle = '#' + col(i).toString(16).padStart(6, '0'); g.beginPath(); g.arc(X(v), Y(Z(pts[i])), 5, 0, 7); g.fill(); });
+  g.restore();
+  g.fillStyle = '#ece6da'; g.textAlign = 'left'; g.font = '600 14px Barlow, sans-serif';
+  g.fillText(`Profile, true 1:1 · total ${R.dZ.toFixed(1)} m (${(R.dZ * FT).toFixed(0)} ft) over ${R.pp.toFixed(0)} m`, 8, 16);
+}
+new ResizeObserver(() => S && drawProfile()).observe(pc);
+
+// ---------- interaction ----------
+function place(p){
+  if(moving && pts.length){ let bi = 0, bd = Infinity;
+    pts.forEach((q, i) => { const dd = Math.hypot(q[0]-p[0], q[1]-p[1], q[2]-p[2]); if(dd < bd){ bd = dd; bi = i; } });
+    pts[bi] = p; last = bi; }
+  else { pts.push(p); last = pts.length - 1; recent.push(performance.now()); }
+  moving = false; update();
+}
+function snap(low){
+  if(!pts.length) return;
+  const [x, y] = pts[last]; let best = null;
+  for(let r = Math.max(0, Math.floor((S.Hm - y - snapR) / S.d)); r <= Math.min(S.H - 1, (S.Hm - y + snapR) / S.d); r++)
+    for(let c = Math.max(0, Math.floor((x - snapR) / S.d)); c <= Math.min(S.W - 1, (x + snapR) / S.d); c++){
+      const cx = (c + .5) * S.d, cy = S.Hm - (r + .5) * S.d, v = S.h[r * S.W + c];
+      if(Math.hypot(cx - x, cy - y) <= snapR && (!best || (low ? v < best[2] : v > best[2]))) best = [cx, cy, v];
+    }
+  if(best){ pts[last] = best; update(); }
+}
+const act = {
+  undo(){ if(pts.length){ pts.pop(); last = Math.max(0, pts.length - 1); update(); } },
+  clear(){ pts = []; last = 0; moving = false; update(); },
+  move(){ moving = !!pts.length && !moving; update(); },
+  photo(){ setMode(mat.uniforms.usePhoto.value ? 'elev' : 'photo', true); },
+  cont(){ const u = mat.uniforms.cont; u.value = 1 - u.value; $('bCont').setAttribute('aria-pressed', u.value === 1); },
+  async copy(){
+    const rows = ['point,lat,lon,elev_m,elev_ft', ...pts.map((p, i) => { const [la, lo] = latlon(p[0], p[1]); return `${i+1},${la.toFixed(6)},${lo.toFixed(6)},${Z(p).toFixed(2)},${(Z(p)*FT).toFixed(1)}`; })];
+    try { await navigator.clipboard.writeText(rows.join('\n')); $('bCopy').textContent = 'Copied'; }
+    catch(e){ $('bCopy').textContent = 'Copy blocked'; }
+    setTimeout(() => $('bCopy').textContent = 'Copy points', 1500);
+  }
+};
+$('bUndo').onclick = act.undo; $('bClear').onclick = act.clear; $('bMove').onclick = act.move;
+$('bLow').onclick = () => snap(true); $('bHigh').onclick = () => snap(false);
+$('mPhoto').onclick = () => setMode('photo', true); $('mElev').onclick = () => setMode('elev', true); $('bCont').onclick = act.cont; $('bHome').onclick = home; $('bCopy').onclick = act.copy;
+let down = null, lastMouse = null;
+const cv = renderer.domElement;
+cv.addEventListener('pointerdown', e => { down = e.isPrimary && e.button === 0 ? [e.clientX, e.clientY, e.pointerId] : null; });
+cv.addEventListener('pointerup', e => {
+  if(down && e.pointerId === down[2] && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && S){ const p = pick(e); if(p) place(p); }
+  down = null; });
+cv.addEventListener('pointermove', e => { lastMouse = e; if(down && e.pointerId !== down[2]) down = null; });
+cv.addEventListener('dblclick', e => {        // orbit around this spot; drop the points its two clicks added
+  const now = performance.now(), k = recent.filter(t => now - t < 700).length;
+  recent = []; for(let i = 0; i < k; i++) pts.pop(); last = Math.max(0, pts.length - 1); update();
+  const p = pick(e); if(p){ controls.target.set(...p); controls.update(); } });
+addEventListener('keydown', e => {
+  if(!S || e.target.closest('input,textarea')) return;
+  const k = e.key;
+  if(k === 'x') act.clear(); else if(k === 'u' || k === 'Backspace') act.undo(); else if(k === 'm') act.move();
+  else if(k === 'l') snap(true); else if(k === 'h') snap(false); else if(k === 'i') act.photo(); else if(k === 'k') act.cont();
+  else if(k === 'r') home(); else if(k === '[' || k === ']'){ snapR = Math.max(.5, snapR * (k === '[' ? .7 : 1.4)); update(); }
+  else if(k === 'f' && lastMouse){ const p = pick(lastMouse); if(p){ controls.target.set(...p); controls.update(); } }
+  else return;
+  e.preventDefault();
+});
+
+const v3 = new THREE.Vector3();
+(function loop(){
+  requestAnimationFrame(loop); controls.update(); renderer.render(scene, camera);
+  const rc = cv.getBoundingClientRect();
+  labels.forEach((l, i) => { v3.set(...pts[i]).project(camera);
+    const vis = v3.z < 1; l.style.display = vis ? '' : 'none';
+    l.style.left = rc.left + (v3.x + 1) / 2 * rc.width + 'px'; l.style.top = rc.top + (1 - v3.y) / 2 * rc.height + 'px'; });
+})();
+
+
+// ---------- STL export (same recipe as terrain_to_stl.py: base + heights, walls, flat bottom) ----------
+const stlIn = ['sExag', 'sSize', 'sBase', 'sDetail'];
+try { const v = JSON.parse(localStorage.getItem('stl') || 'null'); if(v) stlIn.forEach((k, i) => v[i] && ($(k).value = v[i])); } catch(e){}
+function stlPlan(){
+  const exag = +$('sExag').value, size = +$('sSize').value, base = +$('sBase').value, detail = +$('sDetail').value;
+  const long = Math.max(S.Wm, S.Hm), mmpm = size / long;
+  const want = Math.round(size / detail) + 1, have = Math.max(S.W, S.H), nl = Math.max(2, Math.min(want, have));
+  const nx = S.Wm >= S.Hm ? nl : Math.max(2, Math.round(nl * S.Wm / S.Hm)), ny = S.Hm >= S.Wm ? nl : Math.max(2, Math.round(nl * S.Hm / S.Wm));
+  const per = 2 * (nx - 1) + 2 * (ny - 1), tris = 2 * (nx - 1) * (ny - 1) + 3 * per;
+  const ok = exag > 0 && size >= 10 && base >= .5 && detail > 0 && tris < 4e6;
+  return {exag, size, base, detail, mmpm, nx, ny, tris, ok, limited: want > have, spacing: size / (nl - 1)};
+}
+function stlInfo(){
+  if(!S) return;
+  const P = stlPlan(), relief = (S.zmax - S.zmin) * P.mmpm * P.exag;
+  $('stlInfo').innerHTML = `Model ${(S.Wm * P.mmpm).toFixed(0)} × ${(S.Hm * P.mmpm).toFixed(0)} × ${(P.base + relief).toFixed(1)} mm tall · 1 mm = ${(1 / P.mmpm).toFixed(1)} m<br>` +
+    `${P.nx} × ${P.ny} grid, ${(P.tris / 1e6).toFixed(2)} M triangles, ${(P.tris * 50 / 1e6).toFixed(0)} MB` +
+    (P.limited ? `<br>Spacing limited to ${P.spacing.toFixed(2)} mm by the loaded data (${S.d.toFixed(1)} m points); for finer, reopen with finer Detail on the map.` : '') +
+    (relief < 5 ? '<br>Under 5 mm of relief; try more exaggeration.' : '') +
+    (P.tris >= 4e6 ? '<br><span style="color:#f0b35a">Too many triangles; raise the mesh spacing.</span>' : '');
+  $('bStlGo').disabled = !P.ok;
+}
+function makeSTL(){
+  const P = stlPlan(), {nx, ny, mmpm, exag, base} = P, z = new Float32Array(nx * ny);
+  let lo = Infinity;
+  for(let j = 0; j < ny; j++) for(let i = 0; i < nx; i++){        // j counts rows from the south edge
+    const v = elev(i / (nx - 1) * S.Wm, j / (ny - 1) * S.Hm); z[j * nx + i] = v; if(v < lo) lo = v; }
+  for(let k = 0; k < z.length; k++) z[k] = base + (z[k] - lo) * mmpm * exag;
+  const X = i => i / (nx - 1) * S.Wm * mmpm, Y = j => j / (ny - 1) * S.Hm * mmpm;
+  const buf = new ArrayBuffer(84 + 50 * P.tris), dv = new DataView(buf);
+  const head = 'terrain STL from USGS 3DEP elevation, canyon scouting viewer';
+  for(let k = 0; k < head.length; k++) dv.setUint8(k, head.charCodeAt(k));
+  dv.setUint32(80, P.tris, true);
+  let o = 84;
+  const tri = (a, b, c) => {
+    const ux = b[0]-a[0], uy = b[1]-a[1], uz = b[2]-a[2], vx = c[0]-a[0], vy = c[1]-a[1], vz = c[2]-a[2];
+    let nx_ = uy*vz - uz*vy, ny_ = uz*vx - ux*vz, nz_ = ux*vy - uy*vx; const L = Math.hypot(nx_, ny_, nz_) || 1;
+    for(const v of [nx_ / L, ny_ / L, nz_ / L, ...a, ...b, ...c]){ dv.setFloat32(o, v, true); o += 4; }
+    o += 2;
+  };
+  const top = (i, j) => [X(i), Y(j), z[j * nx + i]], bot = (i, j) => [X(i), Y(j), 0];
+  for(let j = 0; j < ny - 1; j++) for(let i = 0; i < nx - 1; i++){   // counter-clockwise from above: normals up
+    const a = top(i, j), b = top(i + 1, j), c = top(i + 1, j + 1), d = top(i, j + 1);
+    tri(a, b, c); tri(a, c, d); }
+  const loop = [];                                // the rim, counter-clockwise from above
+  for(let i = 0; i < nx; i++) loop.push([i, 0]);
+  for(let j = 1; j < ny; j++) loop.push([nx - 1, j]);
+  for(let i = nx - 2; i >= 0; i--) loop.push([i, ny - 1]);
+  for(let j = ny - 2; j > 0; j--) loop.push([0, j]);
+  const mid = [X(nx - 1) / 2, Y(ny - 1) / 2, 0];
+  for(let k = 0; k < loop.length; k++){
+    const p = loop[k], q = loop[(k + 1) % loop.length];
+    tri(bot(...p), bot(...q), top(...q)); tri(bot(...p), top(...q), top(...p));   // wall, facing out
+    tri(mid, bot(...q), bot(...p));                                               // bottom, facing down
+  }
+  return buf;
+}
+function saveSTL(){
+  const P = stlPlan(); if(!P.ok) return;
+  try { localStorage.setItem('stl', JSON.stringify(stlIn.map(k => $(k).value))); } catch(e){}
+  $('bStlGo').textContent = 'Building…';
+  setTimeout(() => {
+    const buf = makeSTL();
+    const ll = `${Math.abs(S.lat).toFixed(4)}${S.lat >= 0 ? 'N' : 'S'}_${Math.abs(S.lon).toFixed(4)}${S.lon >= 0 ? 'E' : 'W'}`;
+    const name = `${ll}_${String(P.exag).replace('.', 'p')}x_${P.size}mm.stl`;
+    deliver(name, buf).finally(() => $('bStlGo').textContent = 'Download STL');
+  }, 30);
+}
+function zipStore(name, bytes){                  // one file, stored uncompressed: enough for the artifact viewer's allow-list
+  const crcT = zipStore.t || (zipStore.t = Array.from({length: 256}, (_, n) => { let c = n; for(let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; }));
+  let crc = 0xFFFFFFFF; for(let i = 0; i < bytes.length; i++) crc = crcT[(crc ^ bytes[i]) & 255] ^ (crc >>> 8); crc = (crc ^ 0xFFFFFFFF) >>> 0;
+  const nm = new TextEncoder().encode(name), L = new DataView(new ArrayBuffer(30)), C = new DataView(new ArrayBuffer(46)), E = new DataView(new ArrayBuffer(22));
+  [[0, 0x04034b50, 4], [4, 20, 2], [14, crc, 4], [18, bytes.length, 4], [22, bytes.length, 4], [26, nm.length, 2]].forEach(([o, v, w]) => w === 4 ? L.setUint32(o, v, true) : L.setUint16(o, v, true));
+  [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [16, crc, 4], [20, bytes.length, 4], [24, bytes.length, 4], [28, nm.length, 2], [42, 0, 4]].forEach(([o, v, w]) => w === 4 ? C.setUint32(o, v, true) : C.setUint16(o, v, true));
+  [[0, 0x06054b50, 4], [8, 1, 2], [10, 1, 2], [12, 46 + nm.length, 4], [16, 30 + nm.length + bytes.length, 4]].forEach(([o, v, w]) => w === 4 ? E.setUint32(o, v, true) : E.setUint16(o, v, true));
+  return new Blob([L, nm, bytes, C, nm, E]);
+}
+async function deliver(name, buf){
+  if(window.claude && window.claude.use){       // inside the Claude artifact viewer: downloads go through its save prompt
+    const dl = await window.claude.use('downloads');
+    if(dl){
+      try { await dl.save({filename: name.replace(/\.stl$/, '.zip'), data: zipStore(name, new Uint8Array(buf))}); }
+      catch(e){ if(e && e.code !== 'declined') $('stlInfo').insertAdjacentText('beforeend', ` · Couldn't save here (${e.code || e}); use the GitHub copy of this page.`); }
+      return;
+    }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], {type: 'model/stl'})); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+window.__zip = zipStore;
+function toggleSTL(on){ $('stl').hidden = !on; $('bStl').setAttribute('aria-pressed', on); if(on) stlInfo(); }
+$('bStl').onclick = () => toggleSTL($('stl').hidden); $('bStlX').onclick = () => toggleSTL(false);
+$('bStlGo').onclick = saveSTL; stlIn.forEach(k => $(k).oninput = stlInfo);
+window.__makeSTL = () => makeSTL();               // for testing from the console
+
+// ---------- 2D map ----------
+function setPick(id, label){
+  const live = $('pick').querySelector('option[value=live]');
+  live.hidden = id !== 'live'; if(label) live.textContent = label;
+  $('pick').value = id;
+}
+let lmap = null, pickSq = null, hoverSq = null, chosen = null, baseLayers = {};
+const store = (k, v) => { try { v === undefined ? v = localStorage.getItem(k) : localStorage.setItem(k, v); } catch(e){} return v; };
+const sqLatLngs = sq => [sq.corners[0], sq.corners[1], sq.corners[3], sq.corners[2]];
+function initMap(){
+  const v = JSON.parse(store('mapView') || 'null');
+  lmap = L.map('lmap', {zoomControl: false, minZoom: 4, maxZoom: 18, worldCopyJump: true})
+    .setView(v ? [v[0], v[1]] : [39, -98], v ? v[2] : 4);
+  if(!v && spots.length) lmap.fitBounds(L.latLngBounds(spots.map(s => [s.lat, s.lon])).pad(.5), {maxZoom: 12});
+  L.control.zoom({position: 'bottomright'}).addTo(lmap);
+  const tiles = name => L.tileLayer(`https://basemap.nationalmap.gov/arcgis/rest/services/${name}/MapServer/tile/{z}/{y}/{x}`,
+    {maxNativeZoom: 16, maxZoom: 18, attribution: 'USGS The National Map · 3DEP · NAIP'});
+  baseLayers = {img: tiles('USGSImageryOnly'), topo: tiles('USGSTopo')};
+  lmap.createPane('cov').style.zIndex = 350;
+  const fill = (id, rgb) => ({id, source: {type: 'mapLayer', mapLayerId: id},
+    drawingInfo: {renderer: {type: 'simple', symbol: {type: 'esriSFS', style: 'esriSFSSolid', color: [...rgb, 255]}}}});
+  const dyn = JSON.stringify([fill(1, [47, 196, 126]), fill(2, [61, 139, 255]), fill(8, [224, 178, 58])]);  // first is on top
+  const Cov = L.TileLayer.extend({getTileUrl(c){
+    const s = this.getTileSize(), nw = c.scaleBy(s), se = nw.add(s), cr = this._map.options.crs;
+    const a = cr.project(this._map.unproject(nw, c.z)), b = cr.project(this._map.unproject(se, c.z));
+    return `${IDX}/export?${qs({bbox: [a.x, b.y, b.x, a.y].join(','), bboxSR: 3857, imageSR: 3857, size: `${s.x},${s.y}`,
+      format: 'png32', transparent: true, dynamicLayers: dyn, f: 'image'})}`; }});
+  baseLayers.cov = new Cov('', {pane: 'cov', opacity: .38, tileSize: 512, zoomOffset: 0, maxZoom: 18});
+  setBase(store('basemap') || 'img');
+  setCov(store('coverage') !== 'off');
+  spots.forEach((s, i) => L.circleMarker([s.lat, s.lon], {radius: 7, color: '#14171c', weight: 2, fillColor: '#e2894b', fillOpacity: 1})
+    .bindTooltip(`${i + 1}. ${esc(s.name)}`).on('click', e => { L.DomEvent.stop(e); location.hash = s.id; }).addTo(lmap));
+  const sqStyle = {color: '#e2894b', weight: 2, fill: false, interactive: false};
+  lmap.on('mousemove', e => {
+    if(shape !== 'sq') return;
+    const sq = boxAt(e.latlng.lat, e.latlng.lng, +$('size').value, +$('size').value, 1);
+    if(hoverSq) hoverSq.setLatLngs(sqLatLngs(sq)); else hoverSq = L.polygon(sqLatLngs(sq), {...sqStyle, dashArray: '5 5', opacity: .7}).addTo(lmap);
+  });
+  lmap.on('mouseout', () => { if(hoverSq){ hoverSq.remove(); hoverSq = null; } });
+  lmap.on('click', e => shape === 'sq' && choose(e.latlng.lat, e.latlng.lng));
+  const cont = lmap.getContainer(); let drag = null, dragPoly = null;
+  const boxGeom = (a, b) => {                  // two dragged corners -> centre and true ground width/height
+    const u = utmFor((a.lat + b.lat) / 2, (a.lng + b.lng) / 2), [x0, y0] = u.fwd(a.lng, a.lat), [x1, y1] = u.fwd(b.lng, b.lat);
+    const [lon, lat] = u.inv((x0 + x1) / 2, (y0 + y1) / 2), clamp = v => Math.min(30000, Math.max(100, Math.round(v)));
+    return {lat, lon, w: clamp(Math.abs(x1 - x0)), h: clamp(Math.abs(y1 - y0)), tiny: Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) < 30};
+  };
+  cont.addEventListener('pointerdown', e => {
+    if(shape !== 'box' || !e.isPrimary || e.button !== 0 || e.target.closest('.leaflet-control')) return;
+    drag = lmap.mouseEventToLatLng(e); cont.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  cont.addEventListener('pointermove', e => {
+    if(!drag) return;
+    const g = boxGeom(drag, lmap.mouseEventToLatLng(e)), ll = sqLatLngs(boxAt(g.lat, g.lon, g.w, g.h, 1));
+    if(dragPoly) dragPoly.setLatLngs(ll); else dragPoly = L.polygon(ll, {...sqStyle, dashArray: '5 5'}).addTo(lmap);
+  });
+  const endDrag = e => {
+    if(!drag) return;
+    const g = boxGeom(drag, lmap.mouseEventToLatLng(e)); drag = null;
+    if(dragPoly){ dragPoly.remove(); dragPoly = null; }
+    if(!g.tiny) choose(g.lat, g.lon, g.w, g.h);
+  };
+  cont.addEventListener('pointerup', endDrag); cont.addEventListener('pointercancel', () => { drag = null; if(dragPoly){ dragPoly.remove(); dragPoly = null; } });
+  setShape(store('shape') || 'sq');
+  $('detail').value = store('detail') || '0';
+  lmap.on('moveend', () => { const c = lmap.getCenter(); store('mapView', JSON.stringify([c.lat, c.lng, lmap.getZoom()])); });
+  pickSq = L.polygon([[0, 0]], {...sqStyle, weight: 3, fill: true, fillOpacity: .08}).addTo(lmap);
+}
+function setBase(k){
+  ['img', 'topo'].forEach(b => baseLayers[b].remove()); baseLayers[k].addTo(lmap);
+  $('bImg').setAttribute('aria-pressed', k === 'img'); $('bTopo').setAttribute('aria-pressed', k === 'topo'); store('basemap', k);
+}
+function setCov(on){ on ? baseLayers.cov.addTo(lmap) : baseLayers.cov.remove(); $('cCov').checked = on; $('covKey').style.opacity = on ? 1 : .4; store('coverage', on ? 'on' : 'off'); }
+let shape = 'sq', chooseTok = 0, chosenRes;
+function setShape(k){
+  shape = k; store('shape', k);
+  $('bSq').setAttribute('aria-pressed', k === 'sq'); $('bBox').setAttribute('aria-pressed', k === 'box');
+  $('sizeWrap').style.visibility = k === 'sq' ? '' : 'hidden';
+  if(lmap){ lmap.dragging[k === 'box' ? 'disable' : 'enable'](); if(hoverSq){ hoverSq.remove(); hoverSq = null; } }
+  $('mapHint').textContent = k === 'sq' ? 'Click the map to place a square, then open it in 3D.' + (spots.length ? ' Orange dots are the saved canyons.' : '')
+    : 'Drag on the map to draw a box (100 m to 30 km a side). Scroll or pinch to zoom; switch to Square to pan by dragging.';
+}
+const cellPick = () => +$('detail').value || 0;
+const dist = v => v >= 1000 ? `${(v / 1000).toFixed(v % 1000 ? 1 : 0)} km` : `${Math.round(v)} m`;
+async function choose(lat, lon, w, h){
+  if(w === undefined) w = h = +$('size').value;
+  const tok = ++chooseTok; chosen = {lat, lon, w, h}; chosenRes = undefined; optsOpen(false); pbMore = null;
+  renderPick();
+  let r; try { r = await checkRes(boxAt(lat, lon, w, h, cellPick())); } catch(e){ r = null; }
+  if(tok !== chooseTok) return;
+  chosenRes = r; renderPick();
+}
+let pbMore = null;                              // details open? null = default (open on wide screens)
+function renderPick(){
+  if(!chosen) return;
+  const {lat, lon, w, h} = chosen, sq = boxAt(lat, lon, w, h, cellPick()), r = chosenRes, pts = sq.nx * sq.ny, ok = boxOK(sq), box = $('pickbox');
+  pickSq.setLatLngs(sqLatLngs(sq)); box.hidden = false;
+  if(r === undefined){                         // a speck on a zoomed-out map: zoom to it, clear of the panels
+    const bb = pickSq.getBounds(), a = lmap.latLngToContainerPoint(bb.getNorthWest()), c = lmap.latLngToContainerPoint(bb.getSouthEast());
+    if(Math.min(c.x - a.x, c.y - a.y) < 40) lmap.fitBounds(bb, {paddingTopLeft: [30, 90], paddingBottomRight: [60, 200], maxZoom: 16});
+  }
+  const open = pbMore === null ? matchMedia('(min-width: 761px)').matches : pbMore;
+  let t = `<div class="pbHead"><h2>${dist(sq.W)} × ${dist(sq.H)} · ${lat.toFixed(4)}, ${lon.toFixed(4)}</h2><button id="bPbX" aria-label="Clear the selection">×</button></div>`;
+  t += r === undefined ? `<p class="ll">Checking what elevation USGS has here…</p>`
+    : r ? `<p class="${r.good ? 'ok' : 'warn'}">${esc(r.label)}</p>` : `<p class="ll">Couldn't reach the USGS catalog; you can still open it.</p>`;
+  if(r && r.m > sq.d * 1.5) t += `<p class="warn">Finer than the ${Math.round(r.m)} m data here; extra points only interpolate.</p>`;
+  if(!ok) t += `<p class="warn">Too much for a browser (limit ${MAX_PTS / 1e6} M points, ${MAX_SIDE.toLocaleString()} a side). Pick coarser detail or a smaller area.</p>`;
+  else if(pts > SMOOTH_PTS) t += `<p class="warn">Over 1.5 M points: fine on a computer, may be sluggish on a phone.</p>`;
+  t += `<details id="pbMore"${open ? ' open' : ''}><summary>${+sq.d.toFixed(1)} m detail${sq.auto ? ' (auto)' : ''} · ${(pts / 1e6).toFixed(2)} M points · ~${Math.ceil(pts * 4.2 / 1e6)} MB</summary>` +
+    (r && r.note ? `<p class="ll">${esc(r.note)}</p>` : '') +
+    `<p class="ll">${sq.nx.toLocaleString()} × ${sq.ny.toLocaleString()} points from USGS.</p>` +
+    (sq.auto ? `<p class="ll">Auto uses 1 m, the full lidar detail, up to 1.2 km across. Bigger areas get coarser points to stay near 1.4 M, which rotates smoothly even on a phone.</p>` : '') +
+    `</details><button id="bOpen"${ok ? '' : ' disabled'}>Open in 3D</button>`;
+  box.innerHTML = t;
+  $('bOpen').onclick = openChosen;
+  $('pbMore').ontoggle = e => pbMore = e.target.open;
+  $('bPbX').onclick = () => { chosen = null; ++chooseTok; box.hidden = true; pickSq.setLatLngs([[0, 0]]); };
+}
+function openChosen(){
+  if(!chosen) return; const c = cellPick();
+  location.hash = `at=${chosen.lat.toFixed(6)},${chosen.lon.toFixed(6)},${Math.round(chosen.w)}x${Math.round(chosen.h)}${c ? '@' + c : ''}`;
+}
+function showMap(on){
+  $('map').hidden = !on; $('bMap').setAttribute('aria-pressed', on);
+  if(!on) return;
+  if(!lmap) initMap();
+  lmap.invalidateSize();
+  if(S && !chosen){ lmap.setView([S.lat, S.lon], Math.max(lmap.getZoom(), 14)); choose(S.lat, S.lon, S.Wm, S.Hm); }
+}
+$('bImg').onclick = () => setBase('img'); $('bTopo').onclick = () => setBase('topo');
+$('cCov').onchange = e => setCov(e.target.checked);
+$('size').onchange = () => chosen && shape === 'sq' && choose(chosen.lat, chosen.lon);
+$('detail').onchange = () => { store('detail', $('detail').value); renderPick(); };
+$('bSq').onclick = () => setShape('sq'); $('bBox').onclick = () => setShape('box');
+const optsOpen = on => { $('mapui').classList.toggle('open', on); $('bOpts').setAttribute('aria-expanded', on); $('bOpts').textContent = on ? 'Done' : 'Options'; };
+$('bOpts').onclick = () => optsOpen(!$('mapui').classList.contains('open'));
+$('goto').onsubmit = e => {
+  e.preventDefault();
+  const t = $('gotoIn').value, n = (t.match(/-?\d+(\.\d+)?/g) || []).map(Number);
+  if(n.length < 2){ $('gotoIn').select(); return; }
+  let [la, lo] = n; if(/w/i.test(t) && lo > 0) lo = -lo; if(/s/i.test(t) && la > 0) la = -la;
+  lmap.setView([la, lo], 15); choose(la, lo);
+};
+$('bMap').onclick = () => { location.hash = $('map').hidden ? 'map' : (S && S.link ? S.link.slice(1) : $('pick').value); };
+
+// ---------- start ----------
+fetch('spots.json').then(r => r.json()).then(list => {
+  spots = list;
+  $('pick').innerHTML = `<option value="live" hidden></option>` + list.map((s, i) => `<option value="${esc(s.id)}">${i + 1}. ${esc(s.name)}</option>`).join('');
+  const step = k => { const i = list.findIndex(s => s.id === $('pick').value); location.hash = list[(i + k + list.length) % list.length].id; };
+  $('pick').onchange = () => location.hash = $('pick').value;
+  $('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
+  if(!list.length) $('nav').style.visibility = 'hidden';   // map-only edition: no saved canyons
+  let shown = '';
+  const go = () => {
+    const h = decodeURIComponent(location.hash.slice(1));
+    if(h === 'map' || (!h && !spots.length)){ showMap(true); return; }
+    showMap(false);
+    if(h === shown && S) return;                 // back from the map to the same square: nothing to reload
+    shown = h;
+    const at = h.match(/^at=(-?[\d.]+),(-?[\d.]+)(?:,(\d+)(?:x(\d+))?(?:@([\d.]+))?)?/), cl = v => Math.min(30000, Math.max(100, v));
+    if(!at && !spots.length){ location.hash = 'map'; return; }
+    const p = at ? openLive(+at[1], +at[2], cl(+(at[3] || 600)), cl(+(at[4] || at[3] || 600)), Math.max(0, +(at[5] || 0))) : openSpot(h);
+    p.catch(e => { shown = ''; load.style.display = ''; load.textContent = 'Could not load: ' + e.message; });
+  };
+  addEventListener('hashchange', go); go();
+}).catch(e => load.textContent = 'Could not load the area list: ' + e.message);
+}
+</script>
+</body>
+</html>
