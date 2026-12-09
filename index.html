@@ -89,6 +89,9 @@ button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(-
 #pickbox{left:12px;bottom:18px;width:min(380px,calc(100% - 24px));padding:12px 14px}
 #pickbox h2{font:600 15px/1.2 "Barlow Semi Condensed",sans-serif;margin:0 0 4px;color:var(--acc)}
 #pickbox p{margin:4px 0}
+#pickbox select{font:500 15px Barlow,sans-serif;color:var(--ink);background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:8px;min-height:34px;padding:0 6px;max-width:100%;margin:4px 0}
+#pickbox select option{background:#14171c}
+#map.drop::after{content:"Drop the KML / KMZ";position:absolute;inset:0;display:grid;place-items:center;font:600 22px Barlow,sans-serif;color:#fff;background:rgba(20,23,28,.6);z-index:2000;pointer-events:none}
 #pickbox .ok{color:#5fd39a}#pickbox .warn{color:#f0b35a}
 #pickbox button{margin-top:6px}
 #bOpts{display:none}
@@ -130,7 +133,7 @@ button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(-
 <section id="map" hidden aria-label="Map: pick a spot to open in 3D">
   <div id="lmap"></div>
   <div id="mapui" class="panel">
-    <form id="goto"><input id="gotoIn" placeholder="Paste lat, lon" aria-label="Latitude, longitude"><button>Go</button><button id="bOpts" type="button" aria-expanded="false" aria-controls="mapui">Options</button></form>
+    <form id="goto"><input id="gotoIn" placeholder="Paste lat, lon" aria-label="Latitude, longitude"><button>Go</button><button id="bKml" type="button" title="Open a KML or KMZ file with a polygon (or drop it on the map)">KMZ</button><input id="fKml" type="file" hidden><button id="bOpts" type="button" aria-expanded="false" aria-controls="mapui">Options</button></form>
     <div class="row opt"><div class="seg" role="group" aria-label="Base map" style="flex:1"><button id="bImg" aria-pressed="true" type="button">Imagery</button><button id="bTopo" aria-pressed="false" type="button">Topo</button></div></div>
     <div class="row opt"><div class="seg" role="group" aria-label="Area shape" style="flex:1"><button id="bSq" aria-pressed="true" type="button">Square</button><button id="bBox" aria-pressed="false" type="button">Drag a box</button></div></div>
     <div class="row opt"><span id="sizeWrap" style="display:flex;align-items:center;gap:6px"><label for="size">Size</label><select id="size"><option value="400">400 m</option><option value="600" selected>600 m</option><option value="1000">1 km</option><option value="2000">2 km</option><option value="3000">3 km</option><option value="5000">5 km</option><option value="10000">10 km</option><option value="20000">20 km</option></select></span>
@@ -159,6 +162,7 @@ button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(-
     <label for="sSize">Long edge, mm</label><input id="sSize" type="number" min="10" step="5" value="150">
     <label for="sBase">Base under lowest point, mm</label><input id="sBase" type="number" min="0.5" step="0.5" value="3">
     <label for="sDetail">Mesh spacing, mm</label><input id="sDetail" type="number" min="0.05" step="0.05" value="0.2">
+    <select id="sCut" aria-label="Outline" hidden><option value="shape">Cut to the KMZ shape (flat tile edges)</option><option value="box">Whole box (rectangle)</option></select>
     <h3>Tiles</h3>
     <label for="sBed">Printer bed, mm</label><input id="sBed" type="number" min="50" step="5" value="250">
     <label for="sCols">Tiles across (blank = auto)</label><input id="sCols" type="number" min="1" step="1" placeholder="auto">
@@ -212,11 +216,11 @@ const marks = new THREE.Group(); scene.add(marks);
 
 const mat = new THREE.ShaderMaterial({
   uniforms: {photo: {value: null}, usePhoto: {value: 1}, cont: {value: 0}, cint: {value: 5}, zlo: {value: 0}, zhi: {value: 1}, z0: {value: 0}},
-  vertexShader: `varying vec3 vN; varying vec2 vUv; varying float vZ;
-    void main(){ vN = normal; vUv = uv; vZ = position.z;
+  vertexShader: `attribute float inside; varying vec3 vN; varying vec2 vUv; varying float vZ; varying float vIn;
+    void main(){ vN = normal; vUv = uv; vZ = position.z; vIn = inside;
       gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `uniform sampler2D photo; uniform float usePhoto, cont, cint, zlo, zhi, z0;
-    varying vec3 vN; varying vec2 vUv; varying float vZ;
+    varying vec3 vN; varying vec2 vUv; varying float vZ; varying float vIn;
     vec3 ramp(float x){            // "turbo" heat map, polynomial fit (Google, Apache-2.0)
       x = clamp(x, 0., 1.); vec4 v4 = vec4(1., x, x*x, x*x*x); vec2 v2 = v4.zw * v4.z;
       return clamp(vec3(
@@ -230,6 +234,7 @@ const mat = new THREE.ShaderMaterial({
                                : ramp((vZ+z0-zlo)/(zhi-zlo)) * (.32 + .78*diff);
       float e = (vZ + z0) / cint; float f = abs(fract(e - .5) - .5) / max(fwidth(e), 1e-4);
       col = mix(col, vec3(.04), (1. - min(f, 1.)) * .6 * cont);
+      col *= mix(.38, 1., vIn);                    // outside an uploaded shape: dimmed
       gl_FragColor = vec4(col, 1.); }`
 });
 mat.extensions.derivatives = true;
@@ -407,11 +412,12 @@ async function notBlank(blob){               // outside NAIP coverage the servic
   for(let i = 0; i < px.length; i += 4){ const v = px[i] + px[i+1] + px[i+2]; lo = Math.min(lo, v); hi = Math.max(hi, v); }
   return hi - lo < 12 ? null : blob;
 }
-async function openLive(lat, lon, w, h, cell){
+async function openLive(lat, lon, w, h, cell, shp){
   const tok = ++loadTok, sq = boxAt(lat, lon, w, h, cell), t0 = performance.now();
   if(!boxOK(sq)) throw new Error(`${sq.nx} × ${sq.ny} points is more than a browser can handle; pick coarser detail or a smaller area`);
   const big = sq.nx * sq.ny > 2e6 || Math.max(sq.W, sq.H) > 1500;
-  setPick('live', `Map pick · ${lat.toFixed(5)}, ${lon.toFixed(5)}`);
+  const title = shp && shp.name ? shp.name : `Map pick · ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+  setPick('live', title);
   load.style.display = '';
   let parts = '';
   $('mPhoto').textContent = 'Photo'; $('mPhoto').title = 'i';
@@ -440,8 +446,9 @@ async function openLive(lat, lon, w, h, cell){
     let zmin = Infinity, zmax = -Infinity;
     for(const v of z){ if(v < zmin) zmin = v; if(v > zmax) zmax = v; }
     for(let i = 0; i < n; i++) z[i] -= zmin;
-    const d = {name: `Map pick · ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon, W: sq.nx, H: sq.ny, d: sq.d, zmin, zmax,
-      corners: sq.corners, routes: [], res: res || {m: 0, label: 'Resolution not checked', note: 'the USGS catalog did not answer; open the map and click here to try again.'}, link: `#at=${lat.toFixed(6)},${lon.toFixed(6)},${Math.round(w)}x${Math.round(h)}${cell ? '@' + cell : ''}`};
+    const shape = shp ? shp.rings.map(r => r.map(([la, lo]) => { const [x, y] = sq.u.fwd(lo, la); return [x - sq.L, y - sq.B]; })) : null;
+    const d = {name: title, shape, shapeLL: shp || null, lat, lon, W: sq.nx, H: sq.ny, d: sq.d, zmin, zmax,
+      corners: sq.corners, routes: [], res: res || {m: 0, label: 'Resolution not checked', note: 'the USGS catalog did not answer; open the map and click here to try again.'}, link: `#at=${lat.toFixed(6)},${lon.toFixed(6)},${Math.round(w)}x${Math.round(h)}${cell ? '@' + cell : ''}${shapeHash(shp)}`};
     await build(d, z, photo);
     if(got === WAIT){                           // the photo is still on its way: add it when it lands
       $('mPhoto').textContent = 'Photo…'; $('mPhoto').title = 'The aerial photo is still loading';
@@ -467,6 +474,9 @@ async function build(d, h, photo){
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  const ins = new Uint8Array(W * H).fill(255);
+  if(d.shape){ const m = scanFill(d.shape, W, H, d.d / 2, d.d, S.Hm - d.d / 2, -d.d); let k = 0; for(let i = 0; i < m.length; i++){ ins[i] = m[i] ? 255 : 0; k += m[i]; } S.fill = k / m.length; }
+  g.setAttribute('inside', new THREE.BufferAttribute(ins, 1, true));
   g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals();
   terrain = new THREE.Mesh(g, mat); scene.add(terrain);
   mat.uniforms.zlo.value = d.zmin; mat.uniforms.zhi.value = d.zmax; mat.uniforms.z0.value = d.zmin;
@@ -478,6 +488,7 @@ async function build(d, h, photo){
   mat.uniforms.cint.value = [5, 10, 20, 25, 50, 100, 200, 500].find(v => relief / v <= 60) || 1000;
   $('bCont').textContent = `${mat.uniforms.cint.value} m contours`;
   const s = Math.max(S.Wm, S.Hm); camera.near = s / 5000; camera.far = s * 20; camera.updateProjectionMatrix();
+  drawShape();
   home(); update(); if(!$('stl').hidden) stlInfo();
   load.style.display = 'none';
 }
@@ -734,8 +745,10 @@ function stlPlan(){
   const want = Math.round(size / detail) + 1, have = Math.max(S.W, S.H), nl = Math.max(2, Math.min(want, have));
   const nx = S.Wm >= S.Hm ? nl : Math.max(2, Math.round(nl * S.Wm / S.Hm)), ny = S.Hm >= S.Wm ? nl : Math.max(2, Math.round(nl * S.Hm / S.Wm));
   const X = i => i / (nx - 1) * Wmm, Y = j => j / (ny - 1) * Hmm;
+  if(S.shape && !S.cutSet){ $('sCut').value = S.fill > .95 ? 'box' : 'shape'; S.cutSet = true; }   // near-rectangles keep dovetails
+  const cut = !!S.shape && $('sCut').value === 'shape';
   let dv = null;
-  if($('sJoin').value === 'dove'){
+  if($('sJoin').value === 'dove' && !cut){
     const w = Math.max(4, num('sDove')), L = Math.round(w * 7) / 10;
     dv = {hw: w / 2, L, ho: w / 2 + .35 * L, gap: Math.max(0, num('sGap') || 0)};   // mouth half-width, depth, flared half-width
   }
@@ -749,7 +762,21 @@ function stlPlan(){
   let tw = 0, th = 0, tris = 0, joints = 0, bare = 0;
   for(let c = 0; c < cols; c++) tw = Math.max(tw, X(I[c + 1]) - X(I[c]) + (c < cols - 1 ? out : 0));
   for(let r = 0; r < rows; r++) th = Math.max(th, Y(J[r + 1]) - Y(J[r]) + (r < rows - 1 ? out : 0));
-  for(let c = 0; c < cols; c++) for(let r = 0; r < rows; r++){
+  let mask = null, kept = 0, empty = 0;
+  if(cut){                                         // cells (between grid points) whose centre is inside the shape
+    mask = cutMask(nx, ny);
+    const cx = nx - 1;
+    const tc = new Int32Array(cx), tr = new Int32Array(ny - 1), used = new Set();
+    for(let c = 0; c < cols; c++) for(let i = I[c]; i < I[c + 1]; i++) tc[i] = c;
+    for(let r = 0; r < rows; r++) for(let j = J[r]; j < J[r + 1]; j++) tr[j] = r;
+    const on = (i, j) => i >= 0 && j >= 0 && i < cx && j < ny - 1 && mask[j * cx + i];
+    for(let j = 0; j < ny - 1; j++) for(let i = 0; i < cx; i++) if(mask[j * cx + i]){
+      kept++; used.add(tc[i] * 1e5 + tr[j]); tris += 4;
+      if(!on(i - 1, j) || tc[i - 1] !== tc[i]) tris += 2; if(!on(i + 1, j) || tc[i + 1] !== tc[i]) tris += 2;
+      if(!on(i, j - 1) || tr[j - 1] !== tr[j]) tris += 2; if(!on(i, j + 1) || tr[j + 1] !== tr[j]) tris += 2;
+    }
+    empty = cols * rows - used.size;
+  } else for(let c = 0; c < cols; c++) for(let r = 0; r < rows; r++){
     const a = I[c + 1] - I[c] + 1, b = J[r + 1] - J[r] + 1;
     tris += 2 * (a - 1) * (b - 1) + 6 * (a + b) + 8;
   }
@@ -759,10 +786,44 @@ function stlPlan(){
     tris += joints * 60;
   }
   const fits = Math.min(tw, th) <= room && Math.max(tw, th) <= room;
-  const ok = exag > 0 && size >= 10 && base >= .5 && detail > 0 && tris < MAX_TRIS && !(dv && zT < .6);
-  return {exag, size, base, detail, bed, mmpm, nx, ny, X, Y, Wmm, Hmm, cols, rows, I, J, dv, zJ, zT, tw, th, fits, joints, bare,
+  const ok = exag > 0 && size >= 10 && base >= .5 && detail > 0 && tris < MAX_TRIS && !(dv && zT < .6) && !(cut && !kept);
+  return {exag, size, base, detail, bed, mmpm, nx, ny, X, Y, Wmm, Hmm, cols, rows, I, J, dv, zJ, zT, tw, th, fits, joints, bare, cut, mask, kept, empty,
           tris, ok, auto: !$('sCols').value.trim() && !$('sRows').value.trim(), limited: want > have, spacing: size / (nl - 1)};
 }
+function cutMask(nx, ny){                         // cached: the grid only changes with size or spacing
+  const key = `${nx},${ny}`;
+  if(S._cut && S._cut.key === key) return S._cut.m;
+  const cx = nx - 1, cy = ny - 1, m = scanFill(S.shape, cx, cy, .5 * S.Wm / cx, S.Wm / cx, .5 * S.Hm / cy, S.Hm / cy);
+  for(let pass = 0, ch = true; ch && pass < 20; pass++){   // no two cells touching only at a corner (keeps every edge manifold)
+    ch = false;
+    for(let j = 0; j + 1 < cy; j++) for(let i = 0; i + 1 < cx; i++){
+      const k = j * cx + i, a = m[k], b = m[k + 1], c = m[k + cx], d = m[k + cx + 1];
+      if(a && d && !b && !c){ m[k + 1] = 1; ch = true; } else if(b && c && !a && !d){ m[k] = 1; ch = true; }
+    }
+  }
+  S._cut = {key, m};
+  return m;
+}
+function makeCutTile(P, z, c, r){                   // a tile trimmed to the shape: whole grid cells, so a fine staircase edge
+  const {nx, I, J, X, Y, mask} = P, cx = nx - 1, i0 = I[c], i1 = I[c + 1], j0 = J[r], j1 = J[r + 1];
+  const keep = (i, j) => i >= i0 && i < i1 && j >= j0 && j < j1 && mask[j * cx + i];
+  let cells = 0; for(let j = j0; j < j1; j++) for(let i = i0; i < i1; i++) if(mask[j * cx + i]) cells++;
+  if(!cells) return null;
+  const ox = X(i0), oy = Y(j0), w = stlWriter(cells * 5 + 64);
+  const T = (i, j) => [X(i) - ox, Y(j) - oy, z[j * nx + i]], B = (i, j) => [X(i) - ox, Y(j) - oy, 0];
+  const wall = (pi, pj, qi, qj) => { w.tri(B(pi, pj), B(qi, qj), T(qi, qj)); w.tri(B(pi, pj), T(qi, qj), T(pi, pj)); };
+  for(let j = j0; j < j1; j++) for(let i = i0; i < i1; i++){
+    if(!mask[j * cx + i]) continue;
+    w.tri(T(i, j), T(i + 1, j), T(i + 1, j + 1)); w.tri(T(i, j), T(i + 1, j + 1), T(i, j + 1));
+    w.tri(B(i, j), B(i + 1, j + 1), B(i + 1, j)); w.tri(B(i, j), B(i, j + 1), B(i + 1, j + 1));
+    if(!keep(i, j - 1)) wall(i, j, i + 1, j);
+    if(!keep(i + 1, j)) wall(i + 1, j, i + 1, j + 1);
+    if(!keep(i, j + 1)) wall(i + 1, j + 1, i, j + 1);
+    if(!keep(i - 1, j)) wall(i, j + 1, i, j);
+  }
+  return w.done(`terrain cut to a shape, from USGS 3DEP elevation`);
+}
+const buildTile = (P, z, c, r) => P.cut ? makeCutTile(P, z, c, r) : makeTile(P, z, c, r);
 function seamFeats(len, dv){                       // dovetail centres along a seam, kept clear of the corners' sockets
   for(let n = Math.max(1, Math.round(len / DOVE_PITCH)); n >= 1; n--){
     const seg = len / n;
@@ -772,12 +833,14 @@ function seamFeats(len, dv){                       // dovetail centres along a s
 }
 function stlInfo(){
   if(!S) return;
-  const P = stlPlan(), relief = (S.zmax - S.zmin) * P.mmpm * P.exag, n = P.cols * P.rows;
+  const P = stlPlan(), relief = (S.zmax - S.zmin) * P.mmpm * P.exag, n = P.cols * P.rows - P.empty;
+  $('sCut').hidden = !S.shape; $('sJoin').disabled = P.cut;
   const warn = t => `<br><span style="color:#f0b35a">${t}</span>`;
   $('stlInfo').innerHTML = `Model ${P.Wmm.toFixed(0)} × ${P.Hmm.toFixed(0)} × ${(P.base + relief).toFixed(1)} mm tall · 1 mm = ${(1 / P.mmpm).toFixed(1)} m<br>` +
     `${P.nx} × ${P.ny} grid, ${(P.tris / 1e6).toFixed(2)} M triangles, ${(P.tris * 50 / 1e6).toFixed(0)} MB` +
-    (n > 1 ? `<br><b>${P.cols} × ${P.rows} = ${n} tiles</b>${P.auto ? ' (fewest that fit)' : ''}, each up to ${P.tw.toFixed(0)} × ${P.th.toFixed(0)} mm on the bed` +
-      (P.dv ? ` with tabs<br>${P.joints} dovetails: tabs ${P.zT.toFixed(1)} mm tall, sockets ${P.zJ.toFixed(1)} mm (set by the base), ${P.dv.gap} mm gap` : '<br>No joints: flat edges to glue')
+    (P.cut ? `<br>Cut to the shape: ${(P.kept / ((P.nx - 1) * (P.ny - 1)) * 100).toFixed(0)}% of the box, edge steps of ${P.spacing.toFixed(2)} mm` : '') +
+    (n > 1 ? `<br><b>${P.cols} × ${P.rows}${P.empty ? ` − ${P.empty} empty` : ''} = ${n} tiles</b>${P.auto ? ' (fewest that fit)' : ''}, each up to ${P.tw.toFixed(0)} × ${P.th.toFixed(0)} mm on the bed` +
+      (P.cut ? '<br>Flat edges to glue (dovetails only on whole-box prints)' : P.dv ? ` with tabs<br>${P.joints} dovetails: tabs ${P.zT.toFixed(1)} mm tall, sockets ${P.zJ.toFixed(1)} mm (set by the base), ${P.dv.gap} mm gap` : '<br>No joints: flat edges to glue')
       : `<br>One piece, ${P.tw.toFixed(0)} × ${P.th.toFixed(0)} mm`) +
     (P.fits ? '' : warn(`Bigger than the ${P.bed} mm bed (5 mm margin); add tiles or clear the tile boxes.`)) +
     (P.limited ? `<br>Spacing limited to ${P.spacing.toFixed(2)} mm by the loaded data (${S.d.toFixed(1)} m points); for finer, reopen with finer Detail on the map.` : '') +
@@ -789,6 +852,7 @@ function stlInfo(){
   $('bStlGo').textContent = n > 1 ? `Download ${n} tiles (.zip)` : 'Download STL';
   $('bStlGo').disabled = !P.ok;
   $('sDove').disabled = $('sGap').disabled = !P.dv;
+  if(P.cut && !P.kept) $('stlInfo').insertAdjacentHTML('beforeend', warn('No grid cell falls inside the shape at this spacing.'));
   drawSeams(P);
 }
 const seams = new THREE.Group(); scene.add(seams);
@@ -939,9 +1003,11 @@ const tileName = (c, r) => (c >= 26 ? String.fromCharCode(64 + Math.floor(c / 26
 function layoutText(P, stem){
   const L = [`Terrain tiles: ${stem}`, `${P.Wmm.toFixed(0)} x ${P.Hmm.toFixed(0)} mm overall, ${P.exag}x vertical, base ${P.base} mm, centre ${S.lat.toFixed(5)}, ${S.lon.toFixed(5)}`, '',
     `${P.cols} columns (A, B, ...) west to east, ${P.rows} rows (1, 2, ...) south to north. Seen from the front, north up:`, ''];
-  for(let r = P.rows - 1; r >= 0; r--) L.push('  ' + Array.from({length: P.cols}, (_, c) => tileName(c, r).padEnd(4)).join(' '));
+  const has = (c, r) => !P.cut || P.mask.some((v, k) => v && (k % (P.nx - 1)) >= P.I[c] && (k % (P.nx - 1)) < P.I[c + 1] && Math.floor(k / (P.nx - 1)) >= P.J[r] && Math.floor(k / (P.nx - 1)) < P.J[r + 1]);
+  for(let r = P.rows - 1; r >= 0; r--) L.push('  ' + Array.from({length: P.cols}, (_, c) => (has(c, r) ? tileName(c, r) : '--').padEnd(4)).join(' '));
+  if(P.cut) L.push('', '"--" = no part of the shape falls in that spot, so there is no tile for it.');
   const even = [], odd = [];
-  for(let r = 0; r < P.rows; r++) for(let c = 0; c < P.cols; c++) ((r + c) % 2 ? odd : even).push(tileName(c, r));
+  for(let r = 0; r < P.rows; r++) for(let c = 0; c < P.cols; c++) if(has(c, r)) ((r + c) % 2 ? odd : even).push(tileName(c, r));
   L.push('', `Checkerboard colours: colour 1 = ${even.join(' ')}`, `                      colour 2 = ${odd.join(' ') || '(none)'}`, '');
   if(P.dv) L.push('Print every tile as exported, flat side on the bed. Dovetail tabs stick out of the east and north edges;',
     'the matching sockets open from the bottom of the west and south edges.',
@@ -957,13 +1023,15 @@ async function saveSTL(){
   btn.disabled = true; say('Building…'); await tick();
   try {
     const ll = `${Math.abs(S.lat).toFixed(4)}${S.lat >= 0 ? 'N' : 'S'}_${Math.abs(S.lon).toFixed(4)}${S.lon >= 0 ? 'E' : 'W'}`;
-    const stem = `${ll}_${String(P.exag).replace('.', 'p')}x_${P.size}mm`, z = stlGrid(P), n = P.cols * P.rows;
-    if(n === 1) return await deliver(`${stem}.stl`, makeTile(P, z, 0, 0));
+    const stem = `${ll}_${String(P.exag).replace('.', 'p')}x_${P.size}mm${P.cut ? '_shape' : ''}`, z = stlGrid(P), n = P.cols * P.rows;
+    if(n === 1) return await deliver(`${stem}.stl`, buildTile(P, z, 0, 0));
     const files = [];
-    for(let r = 0; r < P.rows; r++) for(let c = 0; c < P.cols; c++){
-      say(`Building tile ${files.length + 1} of ${n}…`); await tick();
-      files.push({name: `${stem}_${tileName(c, r)}.stl`, bytes: makeTile(P, z, c, r)});
+    for(let r = 0, k = 0; r < P.rows; r++) for(let c = 0; c < P.cols; c++){
+      say(`Building tile ${++k} of ${n}…`); await tick();
+      const t = buildTile(P, z, c, r);
+      if(t) files.push({name: `${stem}_${tileName(c, r)}.stl`, bytes: t});
     }
+    if(files.length === 1) return await deliver(files[0].name, files[0].bytes);
     files.push({name: 'layout.txt', bytes: layoutText(P, stem)});
     say('Zipping…'); await tick();
     await deliver(`${stem}_${P.cols}x${P.rows}_tiles.zip`, zipFiles(files));
@@ -1002,9 +1070,110 @@ async function deliver(name, bytes){              // name ends .stl or .zip
 window.__zip = zipFiles; window.__S = () => S;   // test hooks
 function toggleSTL(on){ $('stl').hidden = !on; $('bStl').setAttribute('aria-pressed', on); if(on) stlInfo(); else clearSeams(); }
 $('bStl').onclick = () => toggleSTL($('stl').hidden); $('bStlX').onclick = () => toggleSTL(false);
-$('bStlGo').onclick = saveSTL; stlIn.forEach(k => $(k).oninput = stlInfo);
-window.__tiles = () => { const P = stlPlan(), z = stlGrid(P), t = []; for(let r = 0; r < P.rows; r++) for(let c = 0; c < P.cols; c++) t.push(makeTile(P, z, c, r)); return {P, t}; };
+$('bStlGo').onclick = saveSTL; [...stlIn, 'sCut'].forEach(k => $(k).oninput = stlInfo);
+window.__tiles = () => { const P = stlPlan(), z = stlGrid(P), t = []; for(let r = 0; r < P.rows; r++) for(let c = 0; c < P.cols; c++){ const u = buildTile(P, z, c, r); if(u) t.push(u); } return {P, t}; };
 window.__makeSTL = () => window.__tiles().t[0];   // for testing from the console
+
+// ---------- uploaded shapes (KML / KMZ polygons) ----------
+function scanFill(rings, nx, ny, x0, dx, y0, dy){  // even-odd fill of rings on a grid of samples (x0 + i dx, y0 + j dy)
+  const m = new Uint8Array(nx * ny);
+  for(let j = 0; j < ny; j++){
+    const y = y0 + j * dy, xs = [];
+    for(const r of rings) for(let k = 0, l = r.length - 1; k < r.length; l = k++){
+      const [xa, ya] = r[l], [xb, yb] = r[k];
+      if((ya > y) !== (yb > y)) xs.push(xa + (y - ya) * (xb - xa) / (yb - ya));
+    }
+    xs.sort((a, b) => a - b);
+    for(let k = 0; k + 1 < xs.length; k += 2){
+      const i0 = Math.max(0, Math.ceil((xs[k] - x0) / dx)), i1 = Math.min(nx - 1, Math.floor((xs[k + 1] - x0) / dx));
+      for(let i = i0; i <= i1; i++) m[j * nx + i] = 1;
+    }
+  }
+  return m;
+}
+async function unzipKml(u8){                     // the main .kml inside a .kmz (a zip)
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), td = new TextDecoder();
+  let e = u8.length - 22; while(e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if(e < 0) throw new Error("it isn't a valid KMZ (zip) file");
+  const n = dv.getUint16(e + 10, true), list = [];
+  for(let k = 0, p = dv.getUint32(e + 16, true); k < n; k++){
+    const nl = dv.getUint16(p + 28, true);
+    list.push({name: td.decode(u8.subarray(p + 46, p + 46 + nl)), method: dv.getUint16(p + 10, true), size: dv.getUint32(p + 20, true), off: dv.getUint32(p + 42, true)});
+    p += 46 + nl + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+  }
+  const f = list.find(x => /(^|\/)doc\.kml$/i.test(x.name)) || list.find(x => /\.kml$/i.test(x.name));
+  if(!f) throw new Error('there is no .kml inside the .kmz');
+  const at = f.off + 30 + dv.getUint16(f.off + 26, true) + dv.getUint16(f.off + 28, true), data = u8.subarray(at, at + f.size);
+  if(f.method === 0) return td.decode(data);
+  if(f.method !== 8) throw new Error('the .kmz uses an unusual compression');
+  return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+}
+function parseKml(text){                         // placemarks with polygons (or paths, taken as closed outlines)
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  if(doc.getElementsByTagName('parsererror').length) throw new Error("the KML couldn't be read");
+  const all = (el, tag) => [...el.getElementsByTagNameNS('*', tag)];
+  const coords = el => all(el, 'coordinates').flatMap(c => c.textContent.trim().split(/\s+/))
+    .map(t => t.split(',').map(Number)).filter(c => isFinite(c[0]) && isFinite(c[1])).map(c => [c[1], c[0]]);
+  const ring = r => { if(r.length > 1 && r[0][0] === r.at(-1)[0] && r[0][1] === r.at(-1)[1]) r.pop(); return r.length >= 3 ? r : null; };
+  const shapes = [];
+  all(doc, 'Placemark').forEach((pm, k) => {
+    const nameEl = [...pm.children].find(c => c.localName === 'name'), name = (nameEl ? nameEl.textContent.trim() : '') || `Shape ${k + 1}`;
+    let rings = all(pm, 'Polygon').flatMap(pg => ['outerBoundaryIs', 'innerBoundaryIs'].flatMap(t => all(pg, t).map(b => ring(coords(b))))).filter(Boolean);
+    if(!rings.length) rings = all(pm, 'LineString').map(l => ring(coords(l))).filter(Boolean);
+    if(rings.length) shapes.push({name: name.slice(0, 80), rings});
+  });
+  return shapes;
+}
+function simplifyRing(r, tol){                   // Douglas-Peucker in metres (keeps links short)
+  if(r.length <= 8) return r;
+  const la0 = r[0][0] * Math.PI / 180, P = r.map(([la, lo]) => [lo * 111320 * Math.cos(la0), la * 110570]), keep = new Uint8Array(r.length);
+  keep[0] = keep[r.length - 1] = 1;
+  const st = [[0, r.length - 1]];
+  while(st.length){
+    const [a, b] = st.pop(); let far = -1, dmax = tol;
+    const [ax, ay] = P[a], [bx, by] = P[b], L = Math.hypot(bx - ax, by - ay) || 1;
+    for(let i = a + 1; i < b; i++){ const d = Math.abs((bx - ax) * (ay - P[i][1]) - (ax - P[i][0]) * (by - ay)) / L; if(d > dmax){ dmax = d; far = i; } }
+    if(far > 0){ keep[far] = 1; st.push([a, far], [far, b]); }
+  }
+  return r.filter((_, i) => keep[i]);
+}
+const encNum = v => { v = v < 0 ? ~(v << 1) : v << 1; let s = ''; while(v >= 0x20){ s += String.fromCharCode((0x20 | (v & 0x1f)) + 63); v >>= 5; } return s + String.fromCharCode(v + 63); };
+function encRing(r){ let s = '', a = 0, b = 0; for(const [la, lo] of r){ const x = Math.round(la * 1e5), y = Math.round(lo * 1e5); s += encNum(x - a) + encNum(y - b); a = x; b = y; } return s; }
+function decRing(s){
+  const out = []; let i = 0, a = 0, b = 0;
+  const num = () => { let r = 0, sh = 0, c; do { c = s.charCodeAt(i++) - 63; r |= (c & 0x1f) << sh; sh += 5; } while(c >= 0x20 && i < s.length); return r & 1 ? ~(r >> 1) : r >> 1; };
+  while(i < s.length){ a += num(); b += num(); out.push([a / 1e5, b / 1e5]); }
+  return out;
+}
+function tidyShape(shp){                         // ~1 m precision, short enough for a link
+  let tol = .5, rings;
+  do { rings = shp.rings.map(r => simplifyRing(r, tol)).filter(r => r.length >= 3); tol *= 2; } while(rings.map(encRing).join(',').length > 6000);
+  return {name: shp.name, rings: rings.map(r => r.map(([la, lo]) => [Math.round(la * 1e5) / 1e5, Math.round(lo * 1e5) / 1e5]))};
+}
+const shapeHash = shp => shp ? `&shape=${encodeURIComponent(shp.rings.map(encRing).join(','))}${shp.name ? '&name=' + encodeURIComponent(shp.name) : ''}` : '';
+function shapeBox(shp){                          // the true-ground box (UTM) around a shape
+  const pts = shp.rings.flat(), mid = k => (Math.min(...pts.map(p => p[k])) + Math.max(...pts.map(p => p[k]))) / 2;
+  const u = utmFor(mid(0), mid(1)), xy = pts.map(([la, lo]) => u.fwd(lo, la));
+  const x0 = Math.min(...xy.map(p => p[0])), x1 = Math.max(...xy.map(p => p[0])), y0 = Math.min(...xy.map(p => p[1])), y1 = Math.max(...xy.map(p => p[1]));
+  const [lon, lat] = u.inv((x0 + x1) / 2, (y0 + y1) / 2);
+  return {lat, lon, w: x1 - x0, h: y1 - y0};
+}
+const shapeLines = new THREE.Group(); scene.add(shapeLines);
+function drawShape(){                            // the uploaded outline, draped on the terrain
+  shapeLines.children.slice().forEach(o => { shapeLines.remove(o); o.geometry.dispose(); });
+  if(!S || !S.shape) return;
+  const lift = (S.zmax - S.zmin) * .003 + S.d, mat = drawShape.m || (drawShape.m = new THREE.LineBasicMaterial({color: 0x5fd3ff}));
+  for(const r of S.shape){
+    const p = [];
+    for(let k = 0; k < r.length; k++){
+      const [x0, y0] = r[k], [x1, y1] = r[(k + 1) % r.length], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / S.d));
+      for(let t = 0; t < n; t++){ const x = x0 + (x1 - x0) * t / n, y = y0 + (y1 - y0) * t / n; p.push(x, y, elev(Math.min(Math.max(x, 0), S.Wm), Math.min(Math.max(y, 0), S.Hm)) + lift); }
+    }
+    p.push(p[0], p[1], p[2]);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(p), 3));
+    shapeLines.add(new THREE.Line(g, mat));
+  }
+}
 
 // ---------- 2D map ----------
 function setPick(id, label){
@@ -1012,7 +1181,7 @@ function setPick(id, label){
   live.hidden = id !== 'live'; if(label) live.textContent = label;
   $('pick').value = id;
 }
-let lmap = null, pickSq = null, hoverSq = null, chosen = null, baseLayers = {};
+let lmap = null, pickSq = null, hoverSq = null, chosen = null, baseLayers = {}, shapeLayer = null, kmlShapes = [], kmlPick = 0;
 const store = (k, v) => { try { v === undefined ? v = localStorage.getItem(k) : localStorage.setItem(k, v); } catch(e){} return v; };
 const sqLatLngs = sq => [sq.corners[0], sq.corners[1], sq.corners[3], sq.corners[2]];
 function initMap(){
@@ -1084,20 +1253,50 @@ function setShape(k){
   $('bSq').setAttribute('aria-pressed', k === 'sq'); $('bBox').setAttribute('aria-pressed', k === 'box');
   $('sizeWrap').style.visibility = k === 'sq' ? '' : 'hidden';
   if(lmap){ lmap.dragging[k === 'box' ? 'disable' : 'enable'](); if(hoverSq){ hoverSq.remove(); hoverSq = null; } }
-  $('mapHint').textContent = k === 'sq' ? 'Click the map to place a square, then open it in 3D.' + (spots.length ? ' Orange dots are the saved canyons.' : '')
-    : 'Drag on the map to draw a box (100 m to 30 km a side). Scroll or pinch to zoom; switch to Square to pan by dragging.';
+  $('mapHint').textContent = (k === 'sq' ? 'Click the map to place a square, then open it in 3D.' + (spots.length ? ' Orange dots are the saved canyons.' : '')
+    : 'Drag on the map to draw a box (100 m to 30 km a side). Scroll or pinch to zoom; switch to Square to pan by dragging.') +
+    ' Or open a KML/KMZ with a polygon: the KMZ button, or drop the file on the map.';
 }
 const cellPick = () => +$('detail').value || 0;
 const dist = v => v >= 1000 ? `${(v / 1000).toFixed(v % 1000 ? 1 : 0)} km` : `${Math.round(v)} m`;
-async function choose(lat, lon, w, h){
+async function choose(lat, lon, w, h, shp){
   if(w === undefined) w = h = +$('size').value;
-  const tok = ++chooseTok; chosen = {lat, lon, w, h}; chosenRes = undefined; optsOpen(false); pbMore = null;
+  if(!shp) kmlShapes = [];
+  const big = shp && Math.max(w, h) > 30000;
+  w = Math.min(30000, Math.max(100, w)); h = Math.min(30000, Math.max(100, h));
+  const tok = ++chooseTok; chosen = {lat, lon, w, h, shape: shp || null, big}; chosenRes = undefined; optsOpen(false); pbMore = null;
+  if(shapeLayer){ shapeLayer.remove(); shapeLayer = null; }
+  if(shp) shapeLayer = L.polygon(shp.rings, {color: '#5fd3ff', weight: 2, fillOpacity: .12, interactive: false}).addTo(lmap);
+  pickSq.setStyle({dashArray: shp ? '6 6' : null, fillOpacity: shp ? 0 : .08, weight: shp ? 2 : 3});
   renderPick();
+  if(big) return;
   let r; try { r = await checkRes(boxAt(lat, lon, w, h, cellPick())); } catch(e){ r = null; }
   if(tok !== chooseTok) return;
   chosenRes = r; renderPick();
 }
 let pbMore = null;                              // details open? null = default (open on wide screens)
+function chooseShape(k){                         // one placemark from the file, or all of them together
+  kmlPick = k;
+  const list = kmlShapes, shp = k === 'all' ? {name: list[0].name + ' + ' + (list.length - 1) + ' more', rings: list.flatMap(s => s.rings)} : list[k];
+  const b = shapeBox(shp);
+  choose(b.lat, b.lon, b.w, b.h, shp);
+  const bb = L.latLngBounds(shp.rings.flat());
+  lmap.fitBounds(bb, {paddingTopLeft: [30, 90], paddingBottomRight: [60, 200], maxZoom: 16});
+}
+async function loadKml(file){
+  const box = $('pickbox');
+  try {
+    const u8 = new Uint8Array(await file.arrayBuffer());
+    const text = u8[0] === 0x50 && u8[1] === 0x4b ? await unzipKml(u8) : new TextDecoder().decode(u8);
+    const shapes = parseKml(text).map(tidyShape).filter(s => s.rings.length);
+    if(!shapes.length) throw new Error('no polygon or path in it (points alone have no area)');
+    kmlShapes = shapes; chooseShape(0);
+  } catch(e){
+    chosen = null; box.hidden = false;
+    box.innerHTML = `<div class="pbHead"><h2>${esc(file.name)}</h2><button id="bPbX" aria-label="Close">×</button></div><p class="warn">Couldn't use it: ${esc(e.message)}</p>`;
+    $('bPbX').onclick = () => box.hidden = true;
+  }
+}
 function renderPick(){
   if(!chosen) return;
   const {lat, lon, w, h} = chosen, sq = boxAt(lat, lon, w, h, cellPick()), r = chosenRes, pts = sq.nx * sq.ny, ok = boxOK(sq), box = $('pickbox');
@@ -1107,7 +1306,11 @@ function renderPick(){
     if(Math.min(c.x - a.x, c.y - a.y) < 40) lmap.fitBounds(bb, {paddingTopLeft: [30, 90], paddingBottomRight: [60, 200], maxZoom: 16});
   }
   const open = pbMore === null ? matchMedia('(min-width: 761px)').matches : pbMore;
-  let t = `<div class="pbHead"><h2>${dist(sq.W)} × ${dist(sq.H)} · ${lat.toFixed(4)}, ${lon.toFixed(4)}</h2><button id="bPbX" aria-label="Clear the selection">×</button></div>`;
+  const shp = chosen.shape;
+  let t = `<div class="pbHead"><h2>${shp ? esc(shp.name) + ' · ' : ''}${dist(sq.W)} × ${dist(sq.H)}${shp ? '' : ` · ${lat.toFixed(4)}, ${lon.toFixed(4)}`}</h2><button id="bPbX" aria-label="Clear the selection">×</button></div>`;
+  if(shp && kmlShapes.length > 1) t += `<select id="pbShape" aria-label="Shape from the file">${kmlShapes.map((s, k) => `<option value="${k}"${kmlPick === k ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}<option value="all"${kmlPick === 'all' ? ' selected' : ''}>All ${kmlShapes.length} shapes together</option></select>`;
+  if(chosen.big) t += `<p class="warn">This shape is too big: the limit is 30 km a side.</p>`;
+  if(shp) t += `<p class="ll">Loads the dashed box around the shape. The 3D view dims everything outside it, and the STL can be cut to it.</p>`;
   t += r === undefined ? `<p class="ll">Checking what elevation USGS has here…</p>`
     : r ? `<p class="${r.good ? 'ok' : 'warn'}">${esc(r.label)}</p>` : `<p class="ll">Couldn't reach the USGS catalog; you can still open it.</p>`;
   if(r && r.m > sq.d * 1.5) t += `<p class="warn">Finer than the ${Math.round(r.m)} m data here; extra points only interpolate.</p>`;
@@ -1117,22 +1320,23 @@ function renderPick(){
     (r && r.note ? `<p class="ll">${esc(r.note)}</p>` : '') +
     `<p class="ll">${sq.nx.toLocaleString()} × ${sq.ny.toLocaleString()} points from USGS.</p>` +
     (sq.auto ? `<p class="ll">Auto uses 1 m, the full lidar detail, up to 1.2 km across. Bigger areas get coarser points to stay near 1.4 M, which rotates smoothly even on a phone.</p>` : '') +
-    `</details><button id="bOpen"${ok ? '' : ' disabled'}>Open in 3D</button>`;
+    `</details><button id="bOpen"${ok && !chosen.big ? '' : ' disabled'}>Open in 3D</button>`;
   box.innerHTML = t;
+  if($('pbShape')) $('pbShape').onchange = e => chooseShape(e.target.value === 'all' ? 'all' : +e.target.value);
   $('bOpen').onclick = openChosen;
   $('pbMore').ontoggle = e => pbMore = e.target.open;
-  $('bPbX').onclick = () => { chosen = null; ++chooseTok; box.hidden = true; pickSq.setLatLngs([[0, 0]]); };
+  $('bPbX').onclick = () => { chosen = null; ++chooseTok; box.hidden = true; pickSq.setLatLngs([[0, 0]]); if(shapeLayer){ shapeLayer.remove(); shapeLayer = null; } };
 }
 function openChosen(){
   if(!chosen) return; const c = cellPick();
-  location.hash = `at=${chosen.lat.toFixed(6)},${chosen.lon.toFixed(6)},${Math.round(chosen.w)}x${Math.round(chosen.h)}${c ? '@' + c : ''}`;
+  location.hash = `at=${chosen.lat.toFixed(6)},${chosen.lon.toFixed(6)},${Math.round(chosen.w)}x${Math.round(chosen.h)}${c ? '@' + c : ''}${shapeHash(chosen.shape)}`;
 }
 function showMap(on){
   $('map').hidden = !on; $('bMap').setAttribute('aria-pressed', on);
   if(!on) return;
   if(!lmap) initMap();
   lmap.invalidateSize();
-  if(S && !chosen){ lmap.setView([S.lat, S.lon], Math.max(lmap.getZoom(), 14)); choose(S.lat, S.lon, S.Wm, S.Hm); }
+  if(S && !chosen){ lmap.setView([S.lat, S.lon], Math.max(lmap.getZoom(), 14)); choose(S.lat, S.lon, S.Wm, S.Hm, S.shapeLL); }
 }
 $('bImg').onclick = () => setBase('img'); $('bTopo').onclick = () => setBase('topo');
 $('cCov').onchange = e => setCov(e.target.checked);
@@ -1148,6 +1352,14 @@ $('goto').onsubmit = e => {
   let [la, lo] = n; if(/w/i.test(t) && lo > 0) lo = -lo; if(/s/i.test(t) && la > 0) la = -la;
   lmap.setView([la, lo], 15); choose(la, lo);
 };
+$('bKml').onclick = () => $('fKml').click();
+$('fKml').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if(f) loadKml(f); };
+{ const m = $('map'); let n = 0;                 // drop a KML / KMZ anywhere on the map
+  m.addEventListener('dragenter', e => { e.preventDefault(); n++; m.classList.add('drop'); });
+  m.addEventListener('dragleave', () => { if(--n <= 0){ n = 0; m.classList.remove('drop'); } });
+  m.addEventListener('dragover', e => e.preventDefault());
+  m.addEventListener('drop', e => { e.preventDefault(); n = 0; m.classList.remove('drop'); const f = e.dataTransfer.files[0]; if(f) loadKml(f); });
+}
 $('bMap').onclick = () => { location.hash = $('map').hidden ? 'map' : (S && S.link ? S.link.slice(1) : $('pick').value); };
 
 // ---------- start ----------
@@ -1160,14 +1372,18 @@ fetch('spots.json').then(r => r.json()).then(list => {
   if(!list.length) $('nav').style.visibility = 'hidden';   // map-only edition: no saved canyons
   let shown = '';
   const go = () => {
-    const h = decodeURIComponent(location.hash.slice(1));
+    const raw = location.hash.slice(1), parts = raw.split('&'), h = decodeURIComponent(parts[0]);
+    const prm = k => { const q = parts.find(x => x.startsWith(k + '=')); return q ? decodeURIComponent(q.slice(k.length + 1)) : ''; };
     if(h === 'map' || (!h && !spots.length)){ showMap(true); return; }
     showMap(false);
-    if(h === shown && S) return;                 // back from the map to the same square: nothing to reload
-    shown = h;
+    const key = decodeURIComponent(raw);
+    if(key === shown && S) return;               // back from the map to the same square: nothing to reload
+    shown = key;
     const at = h.match(/^at=(-?[\d.]+),(-?[\d.]+)(?:,(\d+)(?:x(\d+))?(?:@([\d.]+))?)?/), cl = v => Math.min(30000, Math.max(100, v));
     if(!at && !spots.length){ location.hash = 'map'; return; }
-    const p = at ? openLive(+at[1], +at[2], cl(+(at[3] || 600)), cl(+(at[4] || at[3] || 600)), Math.max(0, +(at[5] || 0))) : openSpot(h);
+    let shp = null;
+    try { const sh = prm('shape'); if(sh){ shp = {name: prm('name'), rings: sh.split(',').map(decRing).filter(r => r.length >= 3)}; if(!shp.rings.length) shp = null; } } catch(e){ shp = null; }
+    const p = at ? openLive(+at[1], +at[2], cl(+(at[3] || 600)), cl(+(at[4] || at[3] || 600)), Math.max(0, +(at[5] || 0)), shp) : openSpot(h);
     p.catch(e => { shown = ''; load.style.display = ''; load.textContent = 'Could not load: ' + e.message; });
   };
   addEventListener('hashchange', go); go();
