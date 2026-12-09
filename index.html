@@ -588,8 +588,9 @@ const IMG_KEEP = 8, IMG_MEM = 12;
 const SRCS = {
   base: () => S && S.sq ? 'USGS NAIP, newest' : 'Photo saved with this canyon',
   wb: () => 'Esri Wayback: sharpest, 2014 on',
-  naip: () => 'NAIP by year: 2010 on',
-  s2: () => 'Sentinel-2: 10 m, every few days'};
+  naip: () => 'NAIP by year: 2004 on',
+  s2: () => 'Sentinel-2: 10 m, every few days',
+  usfs: () => 'Old USFS aerials: 1930s on (NM, AZ, AK)'};
 $('iSrc').innerHTML = Object.keys(SRCS).map(k => `<option value="${k}"></option>`).join('');
 $('iMon').innerHTML += MONTHS.map((m, i) => `<option value="${i + 1}">${m} only</option>`).join('');
 let imgTok = 0, imgListTok = 0, imgList = [], imgBusy = false;
@@ -654,7 +655,7 @@ async function pcImage(F, coll, items, q, native, solid){
   parts.sort((a, b) => a[0] - b[0]).forEach(([, bm, x, y]) => g.drawImage(bm, x, y));
   return toJpeg(c);
 }
-async function naipList(F){
+async function pcNaipList(F){
   const f = await stac({collections: ['naip'], bbox: F.bb, limit: 500,
     fields: {include: ['id', 'geometry', 'properties.datetime', 'properties.gsd', 'properties.naip:year', 'properties.naip:state'], exclude: ['assets', 'links']}}, 2);
   const by = {};
@@ -669,6 +670,136 @@ async function naipList(F){
       items: its.map(i => ({id: i.id, geometry: i.geometry}))};
   });
 }
+// USDA's imagery portal (imagery.geoplatform.gov): a NAIP service for each year back to 2004, NAPP 1996-2003,
+// and the Forest Service's old aerial photos (film back to the 1930s) for the Southwest (NM, AZ) and Alaska.
+// ArcGIS image services: exportImage cuts straight into this area's UTM grid, locked to one flight's rasters.
+const GEO = 'https://imagery.geoplatform.gov/iipp/rest/services';
+const NAIP_YEARS = Array.from({length: 20}, (_, i) => 2004 + i);         // 2004-2023 on the portal
+const USFS = [                                   // service, kind of photo, bands to show, where it covers
+  ['Aerial_Film/Pan_pre2000_USFS_R3_Southwest_multiRes_Public', 'black-and-white film', null, 'sw'],
+  ['Aerial_Film/RGB_pre2000_USFS_R3_Southwest_multiRes_Public', 'colour film', '0,1,2', 'sw'],
+  ['Aerial_Imagery/RGBI_post2000_USFS_R3_Southwest_multiRes_Public', 'colour', '0,1,2', 'sw'],
+  ['Aerial_Film/Pan_pre2000_USFS_R10_Alaska_multiRes_Public', 'black-and-white film', null, 'ak'],
+  ['Aerial_Imagery/Pan_post2000_USFS_R10_Alaska_multiRes_Public', 'black-and-white', null, 'ak'],
+  ['Aerial_Imagery/RGB_post2000_USFS_R10_Alaska_multiRes_Public', 'colour', '0,1,2', 'ak'],
+  ['Aerial_Imagery/RGBI_post2000_USFS_R10_Alaska_multiRes_Public', 'colour', '0,1,2', 'ak']];
+async function agsQuery(F, svc, fields){          // this area's rasters in one service, with their outlines in lon/lat
+  const env = {xmin: F.L, ymin: F.B, xmax: F.L + F.W, ymax: F.B + F.H, spatialReference: {wkid: F.u.epsg}};
+  const j = await jget(`${GEO}/${svc}/ImageServer/query?${qs({geometry: JSON.stringify(env), geometryType: 'esriGeometryEnvelope', spatialRel: 'esriSpatialRelIntersects',
+    where: 'category=1', outFields: fields, returnGeometry: true, outSR: 4326, geometryPrecision: 5, f: 'json'})}`);
+  if(j.error) throw new Error(j.error.message || 'the imagery portal refused');
+  return j.features || [];
+}
+function coverOf(F, feats){                       // share of the area inside these outlines (12 x 12 samples)
+  let hit = 0;
+  for(let i = 0; i < 12; i++) for(let j = 0; j < 12; j++){
+    const [lo, la] = F.ll((i + .5) / 12 * F.W, (j + .5) / 12 * F.H);
+    if(feats.some(f => f.geometry && inRings(lo, la, f.geometry.rings || []))) hit++; }
+  return hit / 144;
+}
+const pct = c => c > .985 ? '' : ` · covers ${Math.max(1, Math.round(c * 100))}% of this area`;
+async function geoNaipList(F){                     // NAIP years on the portal, plus NAPP (1996-2003)
+  const out = [], napp = nappList(F);
+  await pool(NAIP_YEARS, 10, async y => {
+    let fs = [];
+    try { fs = await agsQuery(F, `NAIP/NAIP${y}_CONUS`, 'objectid,name,state,resolution'); } catch(e){ return; }
+    if(!fs.length) return;
+    const ds = fs.map(f => ((f.attributes.name || '').match(/_((?:19|20)\d{6})(?:_\d{8})?(?:\.\w+)?$/) || [])[1]).filter(Boolean)
+      .map(d => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`).sort();
+    const d0 = ds[0] || String(y), d1 = ds.at(-1) || d0, cov = coverOf(F, fs), gsd = Math.min(...fs.map(f => f.attributes.resolution || 1));
+    const st = [...new Set(fs.map(f => f.attributes.state).filter(Boolean))].join('/');
+    out.push({src: 'naip', id: String(y), date: d0, svc: `NAIP/NAIP${y}_CONUS`, ids: fs.map(f => f.attributes.objectid), gsd, cover: cov,
+      months: [...new Set(ds.map(d => +d.slice(5, 7)))],
+      label: `${y}${ds.length ? ' · ' + day(d0) + (d1 !== d0 ? ' – ' + day(d1) : '') : ''}`,
+      info: `USDA NAIP · ${gsd} m · ${st ? st + ' · ' : ''}${ds.length ? 'flown ' + d0 + (d1 !== d0 ? ' to ' + d1 : '') : 'flown ' + y}${pct(cov)}`});
+  });
+  return out.concat(await napp);
+}
+async function nappList(F){
+  const out = [];
+  try {
+    const fs = await agsQuery(F, 'NAIP/NAPP_1996_2003_CONUS', 'objectid,name,beginyear,endyear,dataset_name,resolution'), by = {};
+    for(const f of fs){ const k = f.attributes.dataset_name || f.attributes.name; (by[k] = by[k] || []).push(f); }
+    for(const [k, g] of Object.entries(by)){
+      const a = g[0].attributes, y = a.beginyear || +(k.match(/(19|20)\d\d/) || [0])[0], cov = coverOf(F, g), cir = /CIR/i.test(k);
+      if(!y) continue;
+      out.push({src: 'naip', id: 'napp-' + k, date: String(y), svc: 'NAIP/NAPP_1996_2003_CONUS', ids: g.map(f => f.attributes.objectid), gsd: a.resolution || 1, cover: cov, months: [],
+        label0: `${y} · NAPP${cir ? ' colour infrared' : ''}`,
+        info0: `USGS NAPP (National Aerial Photography Program) · ${a.resolution || 1} m${cir ? ' · colour infrared: plants show red' : ''}${a.endyear && a.endyear !== y ? ' · ' + y + '–' + a.endyear : ''}`});
+    }
+  } catch(e){}
+  return out.length ? agsProbeAll(F, out) : out;
+}
+async function naipList(F, early){                 // Planetary Computer (2010 on) first; the portal fills in other years
+  const pcP = pcNaipList(F);
+  pcP.then(L => early && early(L.slice())).catch(() => {});
+  const [pc, geo] = await Promise.allSettled([pcP, geoNaipList(F)]);
+  if(pc.status === 'rejected' && geo.status === 'rejected') throw pc.reason;
+  const L = pc.status === 'fulfilled' ? pc.value : [], have = new Set(L.map(e => e.id));
+  for(const e of geo.status === 'fulfilled' ? geo.value : []) if(!have.has(e.id)) L.push(e);
+  return L;
+}
+const tidyName = k => k.replace(/^[A-Z]{2}_/, '').replace(/_?(19|20)\d\d(_\d+)?$/, '').replace(/_/g, ' ')
+  .replace(/([a-z])([A-Z])/g, '$1 $2').trim();
+async function usfsList(F){
+  const [lo, la] = F.ll(F.W / 2, F.H / 2), where = la > 51 ? 'ak' : lo > -115.5 && lo < -102 && la > 31 && la < 38 ? 'sw' : '';
+  const out = [];
+  await pool(USFS.filter(u => u[3] === where), 4, async ([svc, kind, bands]) => {
+    let fs = [];
+    try { fs = await agsQuery(F, svc, 'objectid,name,beginyear,endyear,dataset_name,resolution,lowps'); } catch(e){ return; }
+    const by = {};
+    for(const f of fs){                           // skip coarse overview copies (their outlines cover far more than their picture) and NAIP copies
+      const a = f.attributes, k = a.dataset_name || a.name;
+      if(!k || (a.lowps || 0) > 2.5 || /NAIP/i.test(k)) continue;
+      (by[k] = by[k] || []).push(f); }
+    for(const [k, g] of Object.entries(by)){
+      const a = g[0].attributes, y = a.beginyear || +(k.match(/(19|20)\d\d/) || [0])[0], cov = coverOf(F, g);
+      if(!y || cov < .01) continue;
+      const res = Math.min(...g.map(f => f.attributes.resolution || 1));
+      out.push({src: 'usfs', id: `${svc}|${k}`, date: String(y), svc, ids: g.map(f => f.attributes.objectid), bands, gsd: res, cover: cov, months: [],
+        label0: `${y} · ${tidyName(k)}`,
+        info0: `US Forest Service ${kind} · ${res < 1 ? res.toFixed(2) : res} m · ${k.replace(/_/g, ' ')}${a.endyear && a.endyear !== y ? ' · ' + y + '–' + a.endyear : ''}`});
+    }
+  });
+  return agsProbeAll(F, out);
+}
+async function agsProbeAll(F, L){                 // outlines of old film overstate it: measure the real picture on a 64 px sample
+  await pool(L, 6, async e => {
+    try {
+      const p = {bbox: [F.L, F.B, F.L + F.W, F.B + F.H].join(','), bboxSR: F.u.epsg, imageSR: F.u.epsg, size: '64,64', format: 'png32',
+        mosaicRule: JSON.stringify({mosaicMethod: 'esriMosaicLockRaster', lockRasterIds: e.ids}), f: 'image'};
+      if(e.bands) p.bandIds = e.bands;
+      const r = await getOK(`${GEO}/${e.svc}/ImageServer/exportImage?${qs(p)}`), bm = await createImageBitmap(await r.blob());
+      const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d', {willReadFrequently: true}); g.drawImage(bm, 0, 0, 64, 64);
+      const d = g.getImageData(0, 0, 64, 64).data; let n = 0;
+      for(let i = 0; i < d.length; i += 4) if(d[i + 3] > 128 && d[i] + d[i + 1] + d[i + 2] > 6) n++;
+      e.cover = n / 4096;
+    } catch(err){}                                  // no answer: keep the outline's figure
+  });
+  return L.filter(e => e.cover >= .01).map(e => Object.assign(e, {
+    label: e.label0 + (e.cover < .985 ? ` · ${Math.max(1, Math.round(e.cover * 100))}%` : ''), info: e.info0 + pct(e.cover)}));
+}
+async function agsImage(F, e){
+  const s = Math.max(e.gsd || 1, Math.max(F.W, F.H) / F.cap), pw = Math.max(16, Math.round(F.W / s)), ph = Math.max(16, Math.round(F.H / s));
+  const whole = (e.cover || 0) > .985 && e.src === 'naip' && !e.label0;   // NAIP years fill their area; old film gets see-through edges
+  const p = {bbox: [F.L, F.B, F.L + F.W, F.B + F.H].join(','), bboxSR: F.u.epsg, imageSR: F.u.epsg, size: `${pw},${ph}`, format: 'jpgpng',
+    interpolation: 'RSP_BilinearInterpolation', mosaicRule: JSON.stringify({mosaicMethod: 'esriMosaicLockRaster', lockRasterIds: e.ids}), f: 'image'};
+  if(e.bands) p.bandIds = e.bands;
+  const b = await retry(async () => { const r = await getOK(`${GEO}/${e.svc}/ImageServer/exportImage?${qs(p)}`);
+    if(!/^image/.test(r.headers.get('content-type') || '')) throw new Error('the imagery portal sent no picture'); return r.blob(); });
+  const c = document.createElement('canvas'); c.width = pw; c.height = ph;   // outside the flight comes back black (or clear): paint it the page's dark ground
+  const g = c.getContext('2d', {willReadFrequently: true}); g.drawImage(await createImageBitmap(b), 0, 0, pw, ph);
+  const im = g.getImageData(0, 0, pw, ph), t = im.data; let lo = 765, hi = 0;
+  for(let i = 0; i < t.length; i += 4){
+    const v = t[i] + t[i + 1] + t[i + 2];
+    if(i % 388 === 0){ if(v < lo) lo = v; if(v > hi) hi = v; }
+    if(!whole && (v <= 12 || t[i + 3] < 128)){ t[i] = 29; t[i + 1] = 32; t[i + 2] = 38; t[i + 3] = 255; }
+  }
+  if(hi - lo < 12) throw new Error('this flight has no picture over this area');
+  if(whole) return b;
+  g.putImageData(im, 0, 0); return toJpeg(c);
+}
+
 async function s2List(F, cloud){
   const body = {collections: ['sentinel-2-l2a'], bbox: F.bb, limit: 1000, sortby: [{field: 'datetime', direction: 'desc'}],
     fields: {include: ['id', 'geometry', 'properties.datetime', 'properties.eo:cloud_cover'], exclude: ['assets', 'links']}};
@@ -778,6 +909,7 @@ async function imgGet(e, F, prog, key){
   if(!b) b = await cacheGet(k);
   if(!b){
     b = e.src === 'wb' ? await wbImage(F, e, prog)
+      : e.svc ? await agsImage(F, e)
       : e.src === 'naip' ? await pcImage(F, 'naip', e.items, {assets: 'image', asset_bidx: 'image|1,2,3', reproject: 'bilinear'}, e.gsd || .6, true)
       : await pcImage(F, 'sentinel-2-l2a', e.items, {assets: 'visual', reproject: 'bilinear'}, 2.5, false);
     imgKeep(key, k, b);
@@ -806,7 +938,7 @@ function imgInfo(){
   if(boxed()) return imgNote('Dated photos (Esri Wayback, NAIP by year, Sentinel-2) can’t load inside the Claude viewer, which blocks outside image servers. ' +
     `They work on the <a href="${esc(SITE + (S.sq && S.link ? S.link : '#map'))}" target="_blank" rel="noopener" style="color:var(--acc)">GitHub site</a>` + (S.sq ? ' (this same area).' : ' (find the spot on its map).'));
   if(imgBusy) return;
-  if(S.photo0) imgNote(S.sq ? 'The newest USGS NAIP flight (the service gives no date). Pick a source above to see dated photos.' : 'The photo saved with this canyon. Pick a source above to see dated photos.');
+  if(S.photo0) imgNote((S.sq ? 'USGS NAIP' : 'The photo saved with this canyon (USGS NAIP') + (S.baseDate ? `, flown <b>${esc(S.baseDate)}</b>` : '') + (S.sq ? '' : ')') + '. Pick a source above to see other dates.');
   else if($('mPhoto').textContent === 'Photo…') imgNote('The USGS photo is still loading…');
   else imgNote(S.sq ? 'USGS has no photo here (NAIP covers the Lower 48). Try Esri Wayback or Sentinel-2.' : '', true);
 }
@@ -836,7 +968,7 @@ async function imgLoadList(){
       if(m){ S.img = m; store('img:' + key, JSON.stringify({e: m, cloud: $('iCld').value})); } }
     imgUI();
   };
-  const ck = `i:${key}|list|${lk.slice(key.length + 1)}`, ttl = {wb: 7, naip: 30, s2: 1}[src] * 864e5;
+  const ck = `i:${key}|list2|${lk.slice(key.length + 1)}`, ttl = {wb: 7, naip: 30, s2: 1, usfs: 30}[src] * 864e5;
   let L = imgLists.get(lk);
   if(!L){ const c = await cacheGet(ck); if(c && Date.now() - c.t < ttl && c.L) imgLists.set(lk, L = c.L); }   // looked up on an earlier visit
   if(!live()) return;
@@ -849,7 +981,8 @@ async function imgLoadList(){
         if(L0.length){ use(L0.slice()); if(!S.img || S.img.src !== src) imgShow(L0[0]); }   // newest first, while the dates come in
         L = L0.length ? await wbDates(F, L0, () => { if(live()){ imgUI(); if(S.img && S.img.src === src && !S.img.wait && !/^Loading/.test($('iInfo').textContent)) imgInfo(); } }) : L0;
       }
-      else L = src === 'naip' ? await naipList(F) : await s2List(F, +$('iCld').value);
+      else L = src === 'naip' ? await naipList(F, L0 => { if(live() && L0.length){ L0.sort((a, b) => b.date.localeCompare(a.date)); imgBusy = true; use(L0); imgBusy = true;
+          if(!S.img || S.img.src !== src) imgShow(L0[0]); } }) : src === 'usfs' ? await usfsList(F) : await s2List(F, +$('iCld').value);
       L.sort((a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id)));
       imgLists.set(lk, L); cachePut(ck, {t: Date.now(), L});
     } catch(e){
@@ -859,7 +992,7 @@ async function imgLoadList(){
   }
   if(!live()) return;
   use(L);
-  if(!L.length) return imgNote('Nothing from this source covers this area.', true);
+  if(!L.length) return imgNote(src === 'usfs' ? 'No old Forest Service photos here. They cover only parts of the national forests in New Mexico, Arizona and Alaska.' : 'Nothing from this source covers this area.', true);
   if(!S.img || S.img.src !== src){ const V = imgShown(); imgShow(V[0] || L[0]); } else if(!/^Loading/.test($('iInfo').textContent)) imgInfo();
 }
 async function imgShow(e, quiet){
@@ -872,7 +1005,17 @@ async function imgShow(e, quiet){
     if(!quiet) setMode('photo', true);
     store('img:' + key, JSON.stringify({e, cloud: $('iCld').value}));
     imgUI(); imgInfo(); imgPrefetch(e, F, key);
-  } catch(err){ if(t === imgTok) imgNote(`Couldn't load ${esc(e.label)}: ${esc(err.message)}`, true); }
+  } catch(err){
+    if(t !== imgTok) return;
+    const i = imgList.indexOf(e);
+    if(/no picture/.test(err.message) && i >= 0){   // an outline with nothing in it: drop that flight and show the next
+      imgList.splice(i, 1); imgUI();
+      const n = imgShown()[Math.min(i, imgShown().length - 1)];
+      if(n) return imgShow(n, quiet);
+      return imgNote('None of these flights has a picture over this area.', true);
+    }
+    imgNote(`Couldn't load ${esc(e.label)}: ${esc(err.message)}`, true);
+  }
 }
 async function imgPrefetch(e, F, key){          // the next older and newer, so flipping is quick
   const L = imgShown(), i = L.findIndex(x => x.id === e.id);
@@ -897,6 +1040,20 @@ function imgSetup(){                             // a new area: restore its pick
   if(c && c.cloud) $('iCld').value = c.cloud;
   imgUI(); imgInfo();
   if(e){ imgShow(e, true); imgLoadList(); }
+  baseDate();
+}
+async function baseDate(){                        // when the default USGS photo was flown, from that service's catalogue
+  const key = S.key, F = imgFrame();
+  try {
+    const env = {xmin: F.L, ymin: F.B, xmax: F.L + F.W, ymax: F.B + F.H, spatialReference: {wkid: F.u.epsg}};
+    const j = await jget(`${NAIP.replace('exportImage', 'query')}?${qs({geometry: JSON.stringify(env), geometryType: 'esriGeometryEnvelope', spatialRel: 'esriSpatialRelIntersects',
+      where: 'Category=1', outFields: 'acquisition_date', returnGeometry: false, f: 'json'})}`);
+    const ds = [...new Set((j.features || []).map(f => f.attributes.acquisition_date).filter(Boolean).map(t => new Date(t).toISOString().slice(0, 10)))].sort();
+    if(!ds.length || !S || S.key !== key) return;
+    S.baseDate = ds[0] === ds.at(-1) ? ds[0] : `${ds[0]} to ${ds.at(-1)}`;
+    $('iSrc').options[0].textContent = (S.sq ? 'USGS NAIP' : 'Saved photo') + ` (${ds.at(-1).slice(0, 4)})`;
+    imgInfo();
+  } catch(e){}
 }
 $('iSrc').onchange = async () => {
   imgListTok++; imgList = []; imgBusy = false;
