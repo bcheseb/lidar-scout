@@ -14,7 +14,7 @@
    PICTURE: the full-bleed rotatable terrain itself, with the route and its profile.
    COLOUR and TYPE: slate-night ground, warm sandstone accent, point colours red/yellow/blue; Barlow.
    LAYOUT: tabs on top, terrain fills the screen, readout left, profile bottom right; stacks on phones. */
-:root{color-scheme:dark;--bg:#14171c;--panel:rgba(20,23,29,.88);--line:rgba(255,255,255,.12);--ink:#ece6da;--mute:#9ea4ab;--acc:#e2894b;--a:#ff3b1f;--m:#ffd23f;--b:#2f7bff}
+:root{--top:52px;color-scheme:dark;--bg:#14171c;--panel:rgba(20,23,29,.88);--line:rgba(255,255,255,.12);--ink:#ece6da;--mute:#9ea4ab;--acc:#e2894b;--a:#ff3b1f;--m:#ffd23f;--b:#2f7bff}
 :root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
@@ -28,10 +28,21 @@ h1{flex:none}
 #pick option{background:#14171c}
 #nav button{flex:none;width:40px;padding:0;font-size:18px}
 #pick:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-#view{position:fixed;inset:52px 0 0 0}
+body.tabs{--top:90px}
+#tabs{position:fixed;top:52px;left:0;right:0;height:38px;display:none;gap:4px;align-items:flex-end;padding:0 10px;overflow-x:auto;overflow-y:hidden;z-index:5;background:#0e1014;border-bottom:1px solid var(--line);scrollbar-width:thin}
+body.tabs #tabs{display:flex}
+.tab{flex:none;display:flex;align-items:center;max-width:230px;height:33px;border:1px solid var(--line);border-bottom:none;border-radius:8px 8px 0 0;background:rgba(255,255,255,.04);color:var(--mute)}
+.tab[aria-selected=true]{background:var(--panel);color:var(--ink);border-color:var(--acc);box-shadow:inset 0 2px 0 var(--acc)}
+.tab button{min-height:0;height:31px;border:0;background:none;color:inherit;border-radius:7px}
+.tab .t{padding:0 4px 0 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.tab .t small{color:var(--mute);margin-left:5px;font-size:12px}
+.tab .x{padding:0 8px;font-size:17px;color:var(--mute)}
+.tab .x:hover{color:var(--ink)}
+.tab input{width:150px;height:26px;margin:0 6px;font:500 14px Barlow,sans-serif;color:var(--ink);background:#0e1014;border:1px solid var(--acc);border-radius:5px;padding:0 6px}
+#view{position:fixed;inset:var(--top) 0 0 0}
 #view canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
 .panel{position:fixed;background:var(--panel);border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(6px);z-index:4}
-#read{top:64px;left:12px;width:370px;max-height:calc(100% - 150px);overflow:auto;padding:12px 14px}
+#read{top:calc(var(--top) + 12px);left:12px;width:370px;max-height:calc(100% - 150px);overflow:auto;padding:12px 14px}
 #read h2{font:600 15px/1.2 "Barlow Semi Condensed",sans-serif;margin:0 0 6px;color:var(--acc)}
 #read .ll{color:var(--mute);font-size:13px}
 .kv{display:grid;grid-template-columns:auto 1fr 1fr;gap:1px 12px;font-variant-numeric:tabular-nums;margin:6px 0 10px}
@@ -50,17 +61,17 @@ tr.big td{color:var(--acc);font-weight:600}
 #bar{left:12px;right:12px;bottom:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px;border-radius:12px}
 button{font:500 15px Barlow,sans-serif;color:var(--ink);background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:8px;padding:0 12px;min-height:40px;cursor:pointer}
 button:hover{background:rgba(255,255,255,.14)}
-button:focus-visible,#tabs a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(--acc)}
 #hint{color:var(--mute);font-size:13px;margin-left:auto;padding-right:6px}
-#mode{top:64px;right:12px;padding:6px;width:236px}
+#mode{top:calc(var(--top) + 12px);right:12px;padding:6px;width:236px}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:4px}
 #legend{padding:8px 4px 2px}
 #legend .ramp{height:12px;border-radius:3px;background:linear-gradient(90deg,#30123b,#4662d7,#36aaf9,#1ae4b6,#72fe5e,#c8ef34,#faba39,#f66b19,#ca2a04,#7a0403)}
 #legend .ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums;margin-top:3px}
-#load{position:fixed;inset:52px 0 0 0;display:grid;place-items:center;color:var(--mute);z-index:3;pointer-events:none}
+#load{position:fixed;inset:var(--top) 0 0 0;display:grid;place-items:center;color:var(--mute);z-index:3;pointer-events:none}
 #bMap{flex:none}
-#stl,#ge{z-index:5;top:64px;right:260px;width:300px;padding:12px 14px;max-height:calc(100vh - 150px);overflow:auto}
+#stl,#ge{z-index:5;top:calc(var(--top) + 12px);right:260px;width:300px;padding:12px 14px;max-height:calc(100vh - 150px);overflow:auto}
 #stl h2,#ge h2{font:600 15px/1.2 "Barlow Semi Condensed",sans-serif;margin:0 0 8px;color:var(--acc)}
 #stl h3,#ge h3{grid-column:1/-1;font:600 13px/1.2 "Barlow Semi Condensed",sans-serif;margin:8px 0 0;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
 .form{display:grid;grid-template-columns:1fr 90px;gap:6px 10px;align-items:center;font-size:14px}
@@ -73,7 +84,7 @@ button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(-
 #stlInfo,#geInfo{font-size:13px;color:var(--mute);margin:10px 0 4px;font-variant-numeric:tabular-nums}
 #ge .row{margin-top:8px}
 #stl .btns,#ge .btns{display:flex;gap:6px;margin-top:8px}
-#map{position:fixed;inset:52px 0 0 0;z-index:6;background:#1d2026}
+#map{position:fixed;inset:var(--top) 0 0 0;z-index:6;background:#1d2026}
 #map[hidden]{display:none}
 #map .leaflet-container{width:100%;height:100%;background:#1d2026;font:inherit;cursor:crosshair}
 #map .panel{position:absolute;z-index:1000}
@@ -104,12 +115,12 @@ button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(-
 .lab{position:fixed;transform:translate(-50%,-140%);font:600 13px Barlow,sans-serif;color:#fff;background:rgba(0,0,0,.55);padding:1px 6px;border-radius:5px;pointer-events:none;z-index:2}
 @media(max-width:760px){
   body{overflow:auto}
-  #view{position:relative;inset:auto;margin-top:52px;height:62vh}
+  #view{position:relative;inset:auto;margin-top:var(--top);height:62vh}
   .panel{position:static;width:auto;max-height:none;margin:8px;border-radius:10px}
-  #prof{height:230px;position:relative}
+  #prof{height:230px;position:relative;inset:auto}
   #bar{margin:8px}
   #hint{display:none}
-  #load{position:absolute;inset:52px 0 auto 0;height:62vh}
+  #load{position:absolute;inset:var(--top) 0 auto 0;height:62vh}
   main{display:flex;flex-direction:column}
   #mode{width:auto}
   #mode{order:1}#stl,#ge{order:2;width:auto}#bar{order:3}#prof{order:4}#read{order:5}
@@ -131,6 +142,7 @@ button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(-
 <header><h1>Canyon <span>scouting</span></h1><nav id="nav" aria-label="Canyons">
   <button id="prev" aria-label="Previous canyon">‹</button><select id="pick" aria-label="Canyon"></select><button id="next" aria-label="Next canyon">›</button></nav>
   <button id="bMap" aria-pressed="false" title="Pick any spot in the US on a map">Map</button></header>
+<div id="tabs" role="tablist" aria-label="Areas you've opened"></div>
 <section id="map" hidden aria-label="Map: pick a spot to open in 3D">
   <div id="lmap"></div>
   <div id="mapui" class="panel">
@@ -201,7 +213,7 @@ button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(-
   <button id="bCopy">Copy points</button>
   <button id="bStl" aria-pressed="false" title="Export this square as a 3D-printable STL">STL</button>
   <button id="bGE" aria-pressed="false" title="Download a KMZ for Google Earth: this area's elevation as an image layer, plus your points">Google Earth</button>
-  <span id="hint">Click to add a point · drag to rotate · right-drag to pan · double-click to orbit there</span>
+  <span id="hint">Click to add a point · drag a point to move it · drag to rotate · right-drag to pan · double-click to orbit there</span>
 </div>
 <section id="prof" class="panel" aria-label="Elevation profile" style="display:none"><div class="fig"><canvas id="pc"></canvas></div></section>
 <aside id="read" class="panel" aria-live="polite"></aside>
@@ -294,10 +306,10 @@ async function openSpot(id){
   const q = new Uint16Array(raw.buffer);
   const h = new Float32Array(d.W * d.H);
   for(let i = 0; i < h.length; i++) h[i] = q[i] / 100;     // metres above zmin
-  d.res = {m: 1, label: '1 m lidar', good: true}; d.link = null;
+  d.res = {m: 1, label: '1 m lidar', good: true}; d.link = null; d.key = 'spot:' + sp.id;
   const photo = sp.photo ? await fetchProgress(sp.photo, 'Loading aerial photo') : null;
   if(stale(tok)) return;
-  await build(d, h, photo);
+  await build(d, h, photo); renderTabs();
 }
 
 // ---------- any spot in the US, straight from USGS ----------
@@ -437,20 +449,36 @@ async function openLive(lat, lon, w, h, cell, shp){
   load.style.display = '';
   let parts = '';
   $('mPhoto').textContent = 'Photo'; $('mPhoto').title = 'i';
-  const tick = setInterval(() => { if(!stale(tok)) load.textContent =
+  const link = `#at=${lat.toFixed(6)},${lon.toFixed(6)},${Math.round(w)}x${Math.round(h)}${cell ? '@' + cell : ''}${shapeHash(shp)}`, key = link.slice(1);
+  let note = '';
+  const tick = setInterval(() => { if(!stale(tok)) load.textContent = note ||
     `Asking USGS for elevation and photo… ${((performance.now() - t0) / 1000).toFixed(0)} s${parts} (${big ? 'big areas can take up to a minute' : 'first look at a spot can take 20 s'})`; }, 250);
   try {
     const cap = Math.min(4000, Math.max(2048, 2 * Math.max(sq.nx, sq.ny)));   // photo pixels a side: plenty past the elevation grid
     const k = Math.min(1, cap * .6 / Math.max(sq.W, sq.H)), pw = Math.round(sq.W / .6 * k), ph = Math.round(sq.H / .6 * k);
     const photoURL = `${NAIP}?${qs({bbox: [sq.L, sq.B, sq.L + sq.W, sq.B + sq.H].join(','), bboxSR: sq.u.epsg, imageSR: sq.u.epsg,
       size: `${pw},${ph}`, format: 'jpg', f: 'image'})}`;
-    const photoP = (async () => {               // the photo server has bad minutes too: retry in the background
+    const fetchPhoto = () => (async () => {     // the photo server has bad minutes too: retry in the background
       for(let t = 0; t < 4 && !stale(tok); t++){
         try { const r = await fetch(photoURL); if(r.ok && /^image/.test(r.headers.get('content-type'))) return notBlank(await r.blob()); } catch(e){}
         await sleep([3, 8, 15][t] * 1000 || 0);
       }
       return null;
     })().catch(() => null);
+    const kept = await cacheGet('z:' + key);    // opened before: use the copy saved in this browser
+    if(stale(tok)) return;
+    if(kept && kept.z && kept.meta){
+      note = 'Opening your saved copy…';
+      const ph = await cacheGet('p:' + key);
+      if(stale(tok)) return;
+      const d = {routes: [], ...kept.meta, name: tabName(key, kept.meta.name), key, link, sq: {u: sq.u, L: sq.L, B: sq.B}};
+      await build(d, kept.z, ph || null); touchTab(key, d);
+      if(!d.res.m) checkRes(sq).then(r => { if(r && !stale(tok)){ S.res = r; readout(); keepData(key, S, kept.z, null); } }).catch(() => {});   // first check failed: try again
+      if(!ph){ $('mPhoto').textContent = 'Photo…'; $('mPhoto').title = 'The aerial photo is still loading';
+        fetchPhoto().then(b => { if(b) cachePut('p:' + key, b); if(stale(tok)) return; $('mPhoto').textContent = 'Photo'; $('mPhoto').title = 'i'; if(b) setPhoto(b); }); }
+      return;
+    }
+    const photoP = fetchPhoto();
     const resP = checkRes(sq).catch(e => (console.warn('resolution check failed', e), null));
     const el = await fetchElev(sq, tok, (k, n) => parts = n > 1 ? ` · ${k} of ${n} pieces` : '');
     if(stale(tok) || !el) return;
@@ -463,12 +491,12 @@ async function openLive(lat, lon, w, h, cell, shp){
     for(const v of z){ if(v < zmin) zmin = v; if(v > zmax) zmax = v; }
     for(let i = 0; i < n; i++) z[i] -= zmin;
     const shape = shp ? shp.rings.map(r => r.map(([la, lo]) => { const [x, y] = sq.u.fwd(lo, la); return [x - sq.L, y - sq.B]; })) : null;
-    const d = {name: title, sq: {u: sq.u, L: sq.L, B: sq.B}, shape, shapeLL: shp || null, lat, lon, W: sq.nx, H: sq.ny, d: sq.d, zmin, zmax,
-      corners: sq.corners, routes: [], res: res || {m: 0, label: 'Resolution not checked', note: 'the USGS catalog did not answer; open the map and click here to try again.'}, link: `#at=${lat.toFixed(6)},${lon.toFixed(6)},${Math.round(w)}x${Math.round(h)}${cell ? '@' + cell : ''}${shapeHash(shp)}`};
-    await build(d, z, photo);
+    const d = {name: tabName(key, title), key, sq: {u: sq.u, L: sq.L, B: sq.B}, shape, shapeLL: shp || null, lat, lon, W: sq.nx, H: sq.ny, d: sq.d, zmin, zmax,
+      corners: sq.corners, routes: [], res: res || {m: 0, label: 'Resolution not checked', note: 'the USGS catalog did not answer; open the map and click here to try again.'}, link};
+    await build(d, z, photo); touchTab(key, d); keepData(key, d, z, photo);
     if(got === WAIT){                           // the photo is still on its way: add it when it lands
       $('mPhoto').textContent = 'Photo…'; $('mPhoto').title = 'The aerial photo is still loading';
-      photoP.then(b => { if(stale(tok)) return; $('mPhoto').textContent = 'Photo'; $('mPhoto').title = 'i'; if(b) setPhoto(b); });
+      photoP.then(b => { if(b && tabs.some(t => t.key === key)) cachePut('p:' + key, b); if(stale(tok)) return; $('mPhoto').textContent = 'Photo'; $('mPhoto').title = 'i'; if(b) setPhoto(b); });
     }
   } finally { clearInterval(tick); }
 }
@@ -499,7 +527,7 @@ async function build(d, h, photo){
   $('lgLo').textContent = `${d.zmin.toFixed(0)} m · ${(d.zmin * FT).toFixed(0)} ft`;
   $('lgHi').textContent = `${d.zmax.toFixed(0)} m · ${(d.zmax * FT).toFixed(0)} ft`;
   await setPhoto(photo);
-  pts = []; last = 0; moving = false; snapR = Math.max(3, 2 * d.d);
+  pts = loadPts(d); last = Math.max(0, pts.length - 1); moving = false; snapR = Math.max(3, 2 * d.d);
   const relief = d.zmax - d.zmin;              // contour step: 5 m, or coarser on big mountains
   mat.uniforms.cint.value = [5, 10, 20, 25, 50, 100, 200, 500].find(v => relief / v <= 60) || 1000;
   $('bCont').textContent = `${mat.uniforms.cint.value} m contours`;
@@ -621,7 +649,7 @@ function update(){
     marks.add(new THREE.Line(g, new THREE.LineBasicMaterial({color: 0xffee55})));
   }
   $('bMove').setAttribute('aria-pressed', moving);
-  readout(); drawProfile(); if(!$('ge').hidden) geInfo();
+  readout(); drawProfile(); if(!$('ge').hidden) geInfo(); savePts();
 }
 const mft = (v, d = 1) => `<span>${v.toFixed(d)} m</span><span>${(v * FT).toFixed(0)} ft</span>`;
 function readout(){
@@ -715,8 +743,32 @@ const act = {
 $('bUndo').onclick = act.undo; $('bClear').onclick = act.clear; $('bMove').onclick = act.move;
 $('bLow').onclick = () => snap(true); $('bHigh').onclick = () => snap(false);
 $('mPhoto').onclick = () => setMode('photo', true); $('mElev').onclick = () => setMode('elev', true); $('bCont').onclick = act.cont; $('bHome').onclick = home; $('bCopy').onclick = act.copy;
-let down = null, lastMouse = null;
-const cv = renderer.domElement;
+let down = null, lastMouse = null, dragI = -1, dragEv = null;
+const cv = renderer.domElement, pv = new THREE.Vector3();
+function nearPoint(e){                            // the point under the pointer (its dot or its number), or -1
+  if(!S || !pts.length) return -1;
+  const rc = cv.getBoundingClientRect(), tol = e.pointerType === 'mouse' ? 13 : 26; let bi = -1, bd = tol;
+  pts.forEach((p, i) => {
+    pv.set(...p).project(camera); if(pv.z >= 1) return;
+    const sx = rc.left + (pv.x + 1) / 2 * rc.width, sy = rc.top + (1 - pv.y) / 2 * rc.height;
+    const dd = Math.min(Math.hypot(sx - e.clientX, sy - e.clientY), Math.hypot(sx - e.clientX, sy - 20 - e.clientY));
+    if(dd < bd){ bd = dd; bi = i; }
+  });
+  return bi;
+}
+view.addEventListener('pointerdown', e => {      // capture phase: grabbing a point stops the view from rotating
+  if(e.target !== cv || e.button !== 0 || !e.isPrimary) return;
+  const i = nearPoint(e); if(i < 0) return;
+  e.stopPropagation(); e.preventDefault(); down = null;
+  dragI = i; last = i; moving = false; try { cv.setPointerCapture(e.pointerId); } catch(err){} cv.style.cursor = 'grabbing'; update();
+}, true);
+cv.addEventListener('pointermove', e => {
+  if(dragI < 0){ if(e.pointerType === 'mouse' && !e.buttons) cv.style.cursor = nearPoint(e) >= 0 ? 'grab' : ''; return; }
+  if(!dragEv) requestAnimationFrame(() => { const p = dragEv && pick(dragEv); dragEv = null; if(p && dragI >= 0){ pts[dragI] = p; update(); } });
+  dragEv = e;
+});
+const endDrag3 = () => { if(dragI < 0) return; dragI = -1; cv.style.cursor = ''; update(); };
+cv.addEventListener('pointerup', endDrag3); cv.addEventListener('pointercancel', endDrag3);
 cv.addEventListener('pointerdown', e => { down = e.isPrimary && e.button === 0 ? [e.clientX, e.clientY, e.pointerId] : null; });
 cv.addEventListener('pointerup', e => {
   if(down && e.pointerId === down[2] && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && S){ const p = pick(e); if(p) place(p); }
@@ -1595,6 +1647,86 @@ $('fKml').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if
 }
 $('bMap').onclick = () => { location.hash = $('map').hidden ? 'map' : (S && S.link ? S.link.slice(1) : $('pick').value); };
 
+// ---------- saved areas: a tab for each area you open; elevation, photo and points kept in this browser ----------
+const TAB_MAX = 40, CACHE_MAX = 16;              // tabs listed; areas whose data stays saved (older ones download again)
+let tabs = []; try { tabs = JSON.parse(store('tabs') || '[]').filter(t => t && t.key); } catch(e){}
+const saveTabs = () => store('tabs', JSON.stringify(tabs));
+let dbP = null;
+const idb = () => dbP || (dbP = new Promise(res => {
+  try { const r = indexedDB.open('canyon-scout', 1); r.onupgradeneeded = () => r.result.createObjectStore('areas');
+    r.onsuccess = () => res(r.result); r.onerror = r.onblocked = () => res(null); }
+  catch(e){ res(null); } }));
+async function idbDo(mode, f, get){
+  const db = await idb(); if(!db) return null;
+  return new Promise(res => { try { const tx = db.transaction('areas', mode), rq = f(tx.objectStore('areas'));
+    tx.oncomplete = () => res(get ? (rq.result === undefined ? null : rq.result) : true); tx.onerror = tx.onabort = () => res(null); } catch(e){ res(null); } });
+}
+const cacheGet = k => idbDo('readonly', s => s.get(k), true);
+const cachePut = (k, v) => idbDo('readwrite', s => s.put(v, k));
+const cacheDel = k => idbDo('readwrite', s => { s.delete('z:' + k); return s.delete('p:' + k); });
+const tabName = (key, fallback) => { const t = tabs.find(t => t.key === key); return t && t.custom ? t.name : fallback; };
+const sizeLabel = m => m >= 1000 ? `${+(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
+function touchTab(key, d){
+  let t = tabs.find(t => t.key === key);
+  if(!t){ t = {key}; tabs.push(t); }
+  if(!t.custom) t.name = d.shapeLL && d.shapeLL.name ? d.shapeLL.name : `${d.lat.toFixed(4)}, ${d.lon.toFixed(4)}`;
+  const W = d.W * d.d, H = d.H * d.d; t.size = Math.abs(W - H) < 1 ? sizeLabel(W) : `${sizeLabel(W)} × ${sizeLabel(H)}`;
+  t.used = Date.now();
+  if(S && S.key === key) setPick('live', t.name);
+  while(tabs.length > TAB_MAX) closeTab(tabs.filter(x => x.key !== key).sort((a, b) => a.used - b.used)[0].key, true);
+  saveTabs(); renderTabs();
+  const el = $('tabs').querySelector('[aria-selected=true]'); if(el) el.scrollIntoView({inline: 'nearest', block: 'nearest'});
+}
+async function keepData(key, d, z, photo){
+  const meta = {}; ['name', 'shape', 'shapeLL', 'lat', 'lon', 'W', 'H', 'd', 'zmin', 'zmax', 'corners', 'routes', 'res', 'link'].forEach(k => meta[k] = d[k]);
+  const ok = await cachePut('z:' + key, {meta, z});
+  if(ok && photo) await cachePut('p:' + key, photo);
+  const t = tabs.find(t => t.key === key); if(!t) return;
+  t.cached = !!ok;
+  for(const o of tabs.filter(t => t.cached).sort((a, b) => b.used - a.used).slice(CACHE_MAX)){ o.cached = false; cacheDel(o.key); }
+  saveTabs(); renderTabs();
+}
+function closeTab(key, quiet){
+  tabs = tabs.filter(t => t.key !== key); cacheDel(key);
+  try { localStorage.removeItem('pts:' + key); } catch(e){}
+  saveTabs(); if(quiet) return;
+  renderTabs();
+  if(S && S.key === key){ const n = tabs.slice().sort((a, b) => b.used - a.used)[0]; location.hash = n ? n.key : 'map'; }
+}
+function renderTabs(){
+  document.body.classList.toggle('tabs', tabs.length > 0);
+  const cur = S && S.key;
+  $('tabs').innerHTML = tabs.map(t => `<div class="tab" role="tab" aria-selected="${t.key === cur}" data-k="${esc(t.key)}">` +
+    `<button class="t" title="${esc(t.name)} · ${esc(t.size || '')}${t.cached ? ', saved in this browser' : ', downloads again when opened'}. Double-click to rename.">${esc(t.name)}<small>${esc(t.size || '')}</small></button>` +
+    `<button class="x" aria-label="Close ${esc(t.name)}" title="Close: forgets this area and its points">×</button></div>`).join('');
+}
+$('tabs').onclick = e => {
+  const tb = e.target.closest('.tab'); if(!tb || e.target.closest('input')) return;
+  if(e.target.closest('.x')) closeTab(tb.dataset.k); else location.hash = tb.dataset.k;
+};
+$('tabs').ondblclick = e => {                     // rename a tab
+  const b = e.target.closest('.t'); if(!b) return;
+  const t = tabs.find(t => t.key === b.closest('.tab').dataset.k); if(!t) return;
+  const inp = document.createElement('input'); inp.value = t.name; inp.setAttribute('aria-label', 'Tab name');
+  b.replaceWith(inp); inp.focus(); inp.select();
+  let fin = false;
+  const done = ok => { if(fin) return; fin = true;
+    if(ok && inp.value.trim()){ t.name = inp.value.trim().slice(0, 60); t.custom = true; saveTabs();
+      if(S && S.key === t.key){ S.name = t.name; setPick('live', t.name); readout(); } }
+    renderTabs(); };
+  inp.onkeydown = ev => { ev.stopPropagation(); if(ev.key === 'Enter') done(true); else if(ev.key === 'Escape') done(false); };
+  inp.onblur = () => done(true);
+};
+function savePts(){                               // points stay with their area, so a tab reopens with your line
+  if(!S || !S.key || dragI >= 0) return;
+  store('pts:' + S.key, JSON.stringify(pts.map(p => [+p[0].toFixed(2), +p[1].toFixed(2), +(p[2] + S.zmin).toFixed(2)])));   // small: save at once
+}
+function loadPts(d){
+  try { return (JSON.parse(store('pts:' + d.key) || '[]') || []).filter(p => p[0] >= 0 && p[1] >= 0 && p[0] <= d.W * d.d && p[1] <= d.H * d.d).map(p => [p[0], p[1], p[2] - d.zmin]); }
+  catch(e){ return []; }
+}
+renderTabs();
+
 // ---------- start ----------
 fetch('spots.json').then(r => r.json()).then(list => {
   spots = list;
@@ -1607,6 +1739,7 @@ fetch('spots.json').then(r => r.json()).then(list => {
   const go = () => {
     const raw = location.hash.slice(1), parts = raw.split('&'), h = decodeURIComponent(parts[0]);
     const prm = k => { const q = parts.find(x => x.startsWith(k + '=')); return q ? decodeURIComponent(q.slice(k.length + 1)) : ''; };
+    if(!h && !spots.length && tabs.length){ location.hash = tabs.slice().sort((a, b) => b.used - a.used)[0].key; return; }   // back where you left off
     if(h === 'map' || (!h && !spots.length)){ showMap(true); return; }
     showMap(false);
     const key = decodeURIComponent(raw);
