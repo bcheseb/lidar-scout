@@ -797,10 +797,14 @@ async function imgKeep(key, k, b){             // newest IMG_KEEP images per are
 // the panel
 const imgShown = () => { const m = +$('iMon').value; return imgList.filter(e => !m || (e.months || []).includes(m)); };
 const imgNote = (html, warn) => { $('iInfo').innerHTML = warn ? `<span class="warn">${html}</span>` : html; };
+const boxed = () => !!(window.claude && window.claude.use);   // the Claude viewer: the page may not fetch from other servers
+const SITE = 'https://bcheseb.github.io/lidar-scout/';
 function imgInfo(){
   if(!S) return;
   const e = S.img;
   if(e) return imgNote(`<b>${esc(e.label)}</b><br>${esc(e.info)}`);
+  if(boxed()) return imgNote('Dated photos (Esri Wayback, NAIP by year, Sentinel-2) can’t load inside the Claude viewer, which blocks outside image servers. ' +
+    `They work on the <a href="${esc(SITE + (S.sq && S.link ? S.link : '#map'))}" target="_blank" rel="noopener" style="color:var(--acc)">GitHub site</a>` + (S.sq ? ' (this same area).' : ' (find the spot on its map).'));
   if(imgBusy) return;
   if(S.photo0) imgNote(S.sq ? 'The newest USGS NAIP flight (the service gives no date). Pick a source above to see dated photos.' : 'The photo saved with this canyon. Pick a source above to see dated photos.');
   else if($('mPhoto').textContent === 'Photo…') imgNote('The USGS photo is still loading…');
@@ -886,9 +890,9 @@ function imgStep(k){                             // +1 older, -1 newer
 }
 function imgSetup(){                             // a new area: restore its pick
   imgTok++; imgListTok++; imgList = []; imgBusy = false; S.img = null;
-  for(const o of $('iSrc').options) o.textContent = SRCS[o.value]();
+  for(const o of $('iSrc').options){ o.textContent = SRCS[o.value]() + (boxed() && o.value !== 'base' ? ' (not here)' : ''); o.disabled = boxed() && o.value !== 'base'; }
   let c = null; try { c = JSON.parse(store('img:' + S.key) || 'null'); } catch(e){}
-  const e = c && c.e && SRCS[c.e.src] ? c.e : null;
+  const e = !boxed() && c && c.e && SRCS[c.e.src] ? c.e : null;
   $('iSrc').value = e ? e.src : 'base';
   if(c && c.cloud) $('iCld').value = c.cloud;
   imgUI(); imgInfo();
