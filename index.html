@@ -306,10 +306,10 @@ async function openSpot(id){
   const q = new Uint16Array(raw.buffer);
   const h = new Float32Array(d.W * d.H);
   for(let i = 0; i < h.length; i++) h[i] = q[i] / 100;     // metres above zmin
-  d.res = {m: 1, label: '1 m lidar', good: true}; d.link = null; d.key = 'spot:' + sp.id;
+  d.res = {m: 1, label: '1 m lidar', good: true}; d.link = null; d.key = sp.id;
   const photo = sp.photo ? await fetchProgress(sp.photo, 'Loading aerial photo') : null;
   if(stale(tok)) return;
-  await build(d, h, photo); renderTabs();
+  await build(d, h, photo); touchTab(sp.id, d, sp.name, true);
 }
 
 // ---------- any spot in the US, straight from USGS ----------
@@ -1653,12 +1653,13 @@ let tabs = []; try { tabs = JSON.parse(store('tabs') || '[]').filter(t => t && t
 const saveTabs = () => store('tabs', JSON.stringify(tabs));
 let dbP = null;
 const idb = () => dbP || (dbP = new Promise(res => {
+  setTimeout(() => res(null), 2500);            // no answer: carry on without the saved copies
   try { const r = indexedDB.open('canyon-scout', 1); r.onupgradeneeded = () => r.result.createObjectStore('areas');
     r.onsuccess = () => res(r.result); r.onerror = r.onblocked = () => res(null); }
   catch(e){ res(null); } }));
 async function idbDo(mode, f, get){
   const db = await idb(); if(!db) return null;
-  return new Promise(res => { try { const tx = db.transaction('areas', mode), rq = f(tx.objectStore('areas'));
+  return new Promise(res => { setTimeout(() => res(null), 4000); try { const tx = db.transaction('areas', mode), rq = f(tx.objectStore('areas'));
     tx.oncomplete = () => res(get ? (rq.result === undefined ? null : rq.result) : true); tx.onerror = tx.onabort = () => res(null); } catch(e){ res(null); } });
 }
 const cacheGet = k => idbDo('readonly', s => s.get(k), true);
@@ -1666,13 +1667,14 @@ const cachePut = (k, v) => idbDo('readwrite', s => s.put(v, k));
 const cacheDel = k => idbDo('readwrite', s => { s.delete('z:' + k); return s.delete('p:' + k); });
 const tabName = (key, fallback) => { const t = tabs.find(t => t.key === key); return t && t.custom ? t.name : fallback; };
 const sizeLabel = m => m >= 1000 ? `${+(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
-function touchTab(key, d){
+function touchTab(key, d, name, spot){
   let t = tabs.find(t => t.key === key);
   if(!t){ t = {key}; tabs.push(t); }
-  if(!t.custom) t.name = d.shapeLL && d.shapeLL.name ? d.shapeLL.name : `${d.lat.toFixed(4)}, ${d.lon.toFixed(4)}`;
+  if(!t.custom) t.name = name || (d.shapeLL && d.shapeLL.name ? d.shapeLL.name : `${d.lat.toFixed(4)}, ${d.lon.toFixed(4)}`);
+  if(spot) t.spot = true;
   const W = d.W * d.d, H = d.H * d.d; t.size = Math.abs(W - H) < 1 ? sizeLabel(W) : `${sizeLabel(W)} × ${sizeLabel(H)}`;
   t.used = Date.now();
-  if(S && S.key === key) setPick('live', t.name);
+  if(S && S.key === key && !t.spot) setPick('live', t.name);
   while(tabs.length > TAB_MAX) closeTab(tabs.filter(x => x.key !== key).sort((a, b) => a.used - b.used)[0].key, true);
   saveTabs(); renderTabs();
   const el = $('tabs').querySelector('[aria-selected=true]'); if(el) el.scrollIntoView({inline: 'nearest', block: 'nearest'});
@@ -1697,7 +1699,7 @@ function renderTabs(){
   document.body.classList.toggle('tabs', tabs.length > 0);
   const cur = S && S.key;
   $('tabs').innerHTML = tabs.map(t => `<div class="tab" role="tab" aria-selected="${t.key === cur}" data-k="${esc(t.key)}">` +
-    `<button class="t" title="${esc(t.name)} · ${esc(t.size || '')}${t.cached ? ', saved in this browser' : ', downloads again when opened'}. Double-click to rename.">${esc(t.name)}<small>${esc(t.size || '')}</small></button>` +
+    `<button class="t" title="${esc(t.name)} · ${esc(t.size || '')}${t.spot ? ', saved canyon' : t.cached ? ', saved in this browser' : ', downloads again when opened'}. Double-click to rename.">${esc(t.name)}<small>${esc(t.size || '')}</small></button>` +
     `<button class="x" aria-label="Close ${esc(t.name)}" title="Close: forgets this area and its points">×</button></div>`).join('');
 }
 $('tabs').onclick = e => {
@@ -1712,7 +1714,7 @@ $('tabs').ondblclick = e => {                     // rename a tab
   let fin = false;
   const done = ok => { if(fin) return; fin = true;
     if(ok && inp.value.trim()){ t.name = inp.value.trim().slice(0, 60); t.custom = true; saveTabs();
-      if(S && S.key === t.key){ S.name = t.name; setPick('live', t.name); readout(); } }
+      if(S && S.key === t.key){ S.name = t.name; if(!t.spot) setPick('live', t.name); readout(); } }
     renderTabs(); };
   inp.onkeydown = ev => { ev.stopPropagation(); if(ev.key === 'Enter') done(true); else if(ev.key === 'Escape') done(false); };
   inp.onblur = () => done(true);
@@ -1739,7 +1741,7 @@ fetch('spots.json').then(r => r.json()).then(list => {
   const go = () => {
     const raw = location.hash.slice(1), parts = raw.split('&'), h = decodeURIComponent(parts[0]);
     const prm = k => { const q = parts.find(x => x.startsWith(k + '=')); return q ? decodeURIComponent(q.slice(k.length + 1)) : ''; };
-    if(!h && !spots.length && tabs.length){ location.hash = tabs.slice().sort((a, b) => b.used - a.used)[0].key; return; }   // back where you left off
+    if(!h && tabs.length){ location.hash = tabs.slice().sort((a, b) => b.used - a.used)[0].key; return; }   // back where you left off
     if(h === 'map' || (!h && !spots.length)){ showMap(true); return; }
     showMap(false);
     const key = decodeURIComponent(raw);
