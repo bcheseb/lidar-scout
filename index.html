@@ -29,7 +29,8 @@ h1{flex:none}
 #nav button{flex:none;width:40px;padding:0;font-size:18px}
 #pick:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 body.tabs{--top:90px}
-#tabs{position:fixed;top:52px;left:0;right:0;height:38px;display:none;gap:4px;align-items:flex-end;padding:0 10px;overflow-x:auto;overflow-y:hidden;z-index:5;background:#0e1014;border-bottom:1px solid var(--line);scrollbar-width:thin}
+#tabs{position:fixed;top:52px;left:0;right:0;height:38px;display:none;gap:4px;align-items:flex-end;padding:0 10px;overflow-x:auto;overflow-y:hidden;z-index:5;background:#0e1014;border-bottom:1px solid var(--line);scrollbar-width:none}
+#tabs::-webkit-scrollbar{display:none}
 body.tabs #tabs{display:flex}
 .tab{flex:none;display:flex;align-items:center;max-width:230px;height:33px;border:1px solid var(--line);border-bottom:none;border-radius:8px 8px 0 0;background:rgba(255,255,255,.04);color:var(--mute)}
 .tab[aria-selected=true]{background:var(--panel);color:var(--ink);border-color:var(--acc);box-shadow:inset 0 2px 0 var(--acc)}
@@ -1706,6 +1707,7 @@ $('tabs').onclick = e => {
   const tb = e.target.closest('.tab'); if(!tb || e.target.closest('input')) return;
   if(e.target.closest('.x')) closeTab(tb.dataset.k); else location.hash = tb.dataset.k;
 };
+$('tabs').addEventListener('wheel', e => { const t = $('tabs'); if(t.scrollWidth > t.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)){ t.scrollLeft += e.deltaY; e.preventDefault(); } }, {passive: false});   // wheel scrolls the tab row
 $('tabs').ondblclick = e => {                     // rename a tab
   const b = e.target.closest('.t'); if(!b) return;
   const t = tabs.find(t => t.key === b.closest('.tab').dataset.k); if(!t) return;
