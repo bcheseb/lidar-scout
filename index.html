@@ -60,9 +60,9 @@ button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(-
 #legend .ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums;margin-top:3px}
 #load{position:fixed;inset:52px 0 0 0;display:grid;place-items:center;color:var(--mute);z-index:3;pointer-events:none}
 #bMap{flex:none}
-#stl{top:64px;right:260px;width:300px;padding:12px 14px;max-height:calc(100vh - 150px);overflow:auto}
-#stl h2{font:600 15px/1.2 "Barlow Semi Condensed",sans-serif;margin:0 0 8px;color:var(--acc)}
-#stl h3{grid-column:1/-1;font:600 13px/1.2 "Barlow Semi Condensed",sans-serif;margin:8px 0 0;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
+#stl,#ge{z-index:5;top:64px;right:260px;width:300px;padding:12px 14px;max-height:calc(100vh - 150px);overflow:auto}
+#stl h2,#ge h2{font:600 15px/1.2 "Barlow Semi Condensed",sans-serif;margin:0 0 8px;color:var(--acc)}
+#stl h3,#ge h3{grid-column:1/-1;font:600 13px/1.2 "Barlow Semi Condensed",sans-serif;margin:8px 0 0;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
 .form{display:grid;grid-template-columns:1fr 90px;gap:6px 10px;align-items:center;font-size:14px}
 .form select{grid-column:1/-1;font:500 15px Barlow,sans-serif;color:var(--ink);background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:8px;min-height:36px;padding:0 8px}
 .form select option{background:#14171c}
@@ -70,8 +70,9 @@ button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(-
 .form input{font:500 15px Barlow,sans-serif;color:var(--ink);background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:8px;min-height:36px;padding:0 8px;width:100%;font-variant-numeric:tabular-nums}
 .form input:disabled{opacity:.4}
 .form input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-#stlInfo{font-size:13px;color:var(--mute);margin:10px 0 4px;font-variant-numeric:tabular-nums}
-#stl .btns{display:flex;gap:6px;margin-top:8px}
+#stlInfo,#geInfo{font-size:13px;color:var(--mute);margin:10px 0 4px;font-variant-numeric:tabular-nums}
+#ge .row{margin-top:8px}
+#stl .btns,#ge .btns{display:flex;gap:6px;margin-top:8px}
 #map{position:fixed;inset:52px 0 0 0;z-index:6;background:#1d2026}
 #map[hidden]{display:none}
 #map .leaflet-container{width:100%;height:100%;background:#1d2026;font:inherit;cursor:crosshair}
@@ -111,7 +112,7 @@ button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(-
   #load{position:absolute;inset:52px 0 auto 0;height:62vh}
   main{display:flex;flex-direction:column}
   #mode{width:auto}
-  #mode{order:1}#stl{order:2;width:auto}#bar{order:3}#prof{order:4}#read{order:5}
+  #mode{order:1}#stl,#ge{order:2;width:auto}#bar{order:3}#prof{order:4}#read{order:5}
   #map{position:fixed}
   #mapui{left:8px;right:8px;top:8px;width:auto;gap:6px;padding:6px}
   #mapui .opt{display:none}
@@ -174,6 +175,20 @@ button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(-
   <div id="stlInfo"></div>
   <div class="btns"><button id="bStlGo">Download STL</button><button id="bStlX">Close</button></div>
 </div>
+<div id="ge" class="panel" hidden aria-label="Export for Google Earth">
+  <h2>Export for Google Earth</h2>
+  <div class="form">
+    <h3>Detail</h3>
+    <select id="gDet" aria-label="Export detail"></select>
+    <h3>Elevation image</h3>
+    <select id="gStyle" aria-label="Image style"><option value="shade">Hillshade: fine detail, grey</option><option value="slope">Slope: cliffs and drops stand out</option><option value="color">Colour by elevation, shaded</option></select>
+    <h3>Contour lines</h3>
+    <select id="gCont" aria-label="Contour interval"><option value="0">None</option><option value="auto" selected>Auto</option><option value="1">1 m</option><option value="2">2 m</option><option value="5">5 m</option><option value="10">10 m</option><option value="20">20 m</option><option value="50">50 m</option></select>
+  </div>
+  <div class="row"><label><input type="checkbox" id="gPts" checked> <span id="gPtsLab">Include my points and line</span></label></div>
+  <div id="geInfo"></div>
+  <div class="btns"><button id="bGeGo">Download KMZ</button><button id="bGeX">Close</button></div>
+</div>
 <div id="load">Loading lidar…</div>
 <div id="bar" class="panel" role="toolbar" aria-label="Tools">
   <button id="bUndo" title="u / Backspace">Undo</button>
@@ -185,6 +200,7 @@ button[aria-pressed=true]{background:var(--acc);color:#14171c;border-color:var(-
   <button id="bHome" title="r">Reset view</button>
   <button id="bCopy">Copy points</button>
   <button id="bStl" aria-pressed="false" title="Export this square as a 3D-printable STL">STL</button>
+  <button id="bGE" aria-pressed="false" title="Download a KMZ for Google Earth: this area's elevation as an image layer, plus your points">Google Earth</button>
   <span id="hint">Click to add a point · drag to rotate · right-drag to pan · double-click to orbit there</span>
 </div>
 <section id="prof" class="panel" aria-label="Elevation profile" style="display:none"><div class="fig"><canvas id="pc"></canvas></div></section>
@@ -447,7 +463,7 @@ async function openLive(lat, lon, w, h, cell, shp){
     for(const v of z){ if(v < zmin) zmin = v; if(v > zmax) zmax = v; }
     for(let i = 0; i < n; i++) z[i] -= zmin;
     const shape = shp ? shp.rings.map(r => r.map(([la, lo]) => { const [x, y] = sq.u.fwd(lo, la); return [x - sq.L, y - sq.B]; })) : null;
-    const d = {name: title, shape, shapeLL: shp || null, lat, lon, W: sq.nx, H: sq.ny, d: sq.d, zmin, zmax,
+    const d = {name: title, sq: {u: sq.u, L: sq.L, B: sq.B}, shape, shapeLL: shp || null, lat, lon, W: sq.nx, H: sq.ny, d: sq.d, zmin, zmax,
       corners: sq.corners, routes: [], res: res || {m: 0, label: 'Resolution not checked', note: 'the USGS catalog did not answer; open the map and click here to try again.'}, link: `#at=${lat.toFixed(6)},${lon.toFixed(6)},${Math.round(w)}x${Math.round(h)}${cell ? '@' + cell : ''}${shapeHash(shp)}`};
     await build(d, z, photo);
     if(got === WAIT){                           // the photo is still on its way: add it when it lands
@@ -605,7 +621,7 @@ function update(){
     marks.add(new THREE.Line(g, new THREE.LineBasicMaterial({color: 0xffee55})));
   }
   $('bMove').setAttribute('aria-pressed', moving);
-  readout(); drawProfile();
+  readout(); drawProfile(); if(!$('ge').hidden) geInfo();
 }
 const mft = (v, d = 1) => `<span>${v.toFixed(d)} m</span><span>${(v * FT).toFixed(0)} ft</span>`;
 function readout(){
@@ -1068,11 +1084,228 @@ async function deliver(name, bytes){              // name ends .stl or .zip
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 window.__zip = zipFiles; window.__S = () => S;   // test hooks
-function toggleSTL(on){ $('stl').hidden = !on; $('bStl').setAttribute('aria-pressed', on); if(on) stlInfo(); else clearSeams(); }
+function toggleSTL(on){ $('stl').hidden = !on; $('bStl').setAttribute('aria-pressed', on); if(on){ if(!$('ge').hidden) toggleGE(false); stlInfo(); } else clearSeams(); }
 $('bStl').onclick = () => toggleSTL($('stl').hidden); $('bStlX').onclick = () => toggleSTL(false);
 $('bStlGo').onclick = saveSTL; [...stlIn, 'sCut'].forEach(k => $(k).oninput = stlInfo);
 window.__tiles = () => { const P = stlPlan(), z = stlGrid(P), t = []; for(let r = 0; r < P.rows; r++) for(let c = 0; c < P.cols; c++){ const u = buildTile(P, z, c, r); if(u) t.push(u); } return {P, t}; };
 window.__makeSTL = () => window.__tiles().t[0];   // for testing from the console
+
+// ---------- Google Earth export: the lidar as an image layer, plus the measured points ----------
+// Images come in 1024 px tiles with smaller overview levels above them (a "super-overlay"): Google Earth
+// draws only the tiles in view at the detail the screen needs, so a 1 m layer over several km stays quick.
+const GE_T = 1024, GE_MAXPX = 150e6;              // tile pixels a side; most pixels a 1 m export may have
+const SLOPE = [[0, [246, 244, 238]], [25, [238, 226, 170]], [35, [240, 196, 92]], [45, [236, 140, 56]], [60, [214, 62, 44]], [75, [128, 22, 64]], [90, [60, 8, 50]]];
+const turbo = x => {                              // "turbo" ramp, 0..1 -> [r, g, b] 0..255
+  x = Math.min(1, Math.max(0, x)); const x2 = x * x, x3 = x2 * x, x4 = x2 * x2, x5 = x4 * x;
+  const c = (a, b, c_, d, e, f) => Math.min(255, Math.max(0, 255 * (a + b * x + c_ * x2 + d * x3 + e * x4 + f * x5)));
+  return [c(.13572138, 4.6153926, -42.66032258, 132.13108234, -152.94239396, 59.28637943),
+          c(.09140261, 2.19418839, 4.84296658, -14.18503333, 4.27729857, 2.82956604),
+          c(.1066733, 12.64194608, -60.58204836, 110.36276771, -89.90310912, 27.34824973)];
+};
+const TURBO = Uint8Array.from({length: 256 * 3}, (_, i) => turbo((i / 3 | 0) / 255)[i % 3]);
+const SLOPE_LUT = Uint8Array.from({length: 91 * 3}, (_, i) => {   // colour for each whole degree of slope
+  const deg = i / 3 | 0; let k = 1; while(k < SLOPE.length - 1 && deg > SLOPE[k][0]) k++;
+  const [d0, c0] = SLOPE[k - 1], [d1, c1] = SLOPE[k], t = Math.min(1, Math.max(0, (deg - d0) / (d1 - d0)));
+  return c0[i % 3] + (c1[i % 3] - c0[i % 3]) * t;
+});
+const GE_LIGHT = [[315, .45], [270, .2], [0, .2], [225, .15]].map(([az, w]) => { const a = az * Math.PI / 180, e = Math.PI / 4; return [Math.cos(e) * Math.sin(a) * w, Math.cos(e) * Math.cos(a) * w, Math.sin(e) * w]; });
+// z: (w+2) x (h+2) true elevations with a one-point margin, north row first; ins: w x h inside-the-shape flags (or null)
+function geRender(z, w, h, ex, ey, ins, style, ci, zlo, span){
+  const out = new Uint8ClampedArray(w * h * 4), W2 = w + 2;
+  let any = false, all = true;
+  for(let r = 0; r < h; r++) for(let c = 0; c < w; c++){
+    const j = (r + 1) * W2 + c + 1, v = z[j];
+    const gx = (z[j + 1] - z[j - 1]) / (2 * ex), gy = (z[j - W2] - z[j + W2]) / (2 * ey);
+    const nl = Math.sqrt(gx * gx + gy * gy + 1), nx = -gx / nl, ny = -gy / nl, nz = 1 / nl;
+    let sh = 0; for(const l of GE_LIGHT){ const q = nx * l[0] + ny * l[1] + nz * l[2]; if(q > 0) sh += q; }
+    let R, G, B;
+    if(style === 'slope'){ const k = Math.min(90, Math.round(Math.atan(Math.sqrt(gx * gx + gy * gy)) * 57.29578)) * 3, m = .55 + .55 * sh; R = SLOPE_LUT[k] * m; G = SLOPE_LUT[k + 1] * m; B = SLOPE_LUT[k + 2] * m; }
+    else if(style === 'color'){ const k = Math.min(255, Math.max(0, Math.round((v - zlo) / span * 255))) * 3, m = .3 + .8 * sh; R = TURBO[k] * m; G = TURBO[k + 1] * m; B = TURBO[k + 2] * m; }
+    else { R = G = B = 30 + 225 * Math.min(1, sh * 1.05); }
+    if(ci > 0){                                   // a contour passes between this point and its east or south neighbour
+      const k = Math.floor(v / ci), ke = Math.floor(z[j + 1] / ci), ks = Math.floor(z[j + W2] / ci);
+      if(k !== ke || k !== ks){ const m = Math.max(k, ke, ks) % 5 === 0 ? .18 : .45; R *= m; G *= m; B *= m; }
+    }
+    const o = (r * w + c) * 4, inside = !ins || ins[r * w + c];
+    out[o] = R; out[o + 1] = G; out[o + 2] = B; out[o + 3] = inside ? 255 : 0;
+    if(inside) any = true; else all = false;
+  }
+  return {out, any, all};
+}
+const xmlEsc = v => String(v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;'}[c]));
+const kc = (x, y, z) => { const [la, lo] = latlon(x, y); return `${lo.toFixed(7)},${la.toFixed(7)}${z === undefined ? '' : ',' + z.toFixed(2)}`; };
+function geContour(){ const v = $('gCont').value; return v === 'auto' ? mat.uniforms.cint.value : +v; }
+function geDetails(){                             // export spacings on offer: as loaded, plus finer ones fetched again
+  const opts = [{e: S.d, label: `As loaded: ${+S.d.toFixed(2)} m`}];
+  if(S.sq && S.d > 1.01) [1, 2, 3, 5].filter(e => e < S.d - .01).forEach(e => opts.push({e, label: `${e} m (fetched again)`}));
+  return opts.map(o => ({...o, nx: Math.max(1, Math.round(S.Wm / o.e)), ny: Math.max(1, Math.round(S.Hm / o.e))}))
+    .map(o => ({...o, px: o.nx * o.ny, ok: o.e === S.d || o.nx * o.ny <= GE_MAXPX}));
+}
+function gePlan(){
+  const opts = geDetails(), sel = $('gDet'), key = opts.map(o => o.label + o.ok).join('|');
+  if(sel.dataset.key !== key){                    // a new area: rebuild the list, finest allowed choice first
+    sel.innerHTML = opts.map((o, i) => `<option value="${i}"${o.ok ? '' : ' disabled'}>${esc(o.label)}${o.ok ? '' : ' (area too big)'}</option>`).join('');
+    const best = opts.findIndex(o => o.ok && o.e <= 1.01);
+    sel.value = best >= 0 ? best : 0; sel.dataset.key = key;
+  }
+  const o = opts[+sel.value] || opts[0];
+  const levels = Math.max(0, Math.ceil(Math.log2(Math.max(o.nx, o.ny) / GE_T)));
+  return {...o, refetch: o.e !== S.d, levels, style: $('gStyle').value, ci: geContour(),
+    withPts: $('gPts').checked && (pts.length > 0 || S.routes.length > 0), mb: o.px * .5 * 1.33 / 1e6};
+}
+function geInfo(){
+  if(!S) return;
+  const G = gePlan(), n = pts.length, rn = S.routes.length;
+  $('gPts').disabled = !n && !rn;
+  $('gPtsLab').textContent = n || rn ? `Include ${[n ? `my ${n} point${n > 1 ? 's' : ''}${n > 1 ? ' and the line' : ''}` : '', rn ? `${rn} saved route${rn > 1 ? 's' : ''}` : ''].filter(Boolean).join(' and ')}` : 'No points yet: click some on the terrain to include them';
+  const fetches = Math.ceil(G.nx / (2 * GE_T)) * Math.ceil(G.ny / (2 * GE_T));
+  $('geInfo').innerHTML = `${G.nx.toLocaleString()} × ${G.ny.toLocaleString()} pixels at ${+G.e.toFixed(2)} m, about ${G.mb < 1 ? '1' : G.mb.toFixed(0)} MB` +
+    (G.levels ? ` in ${G.levels + 1} detail levels (Google Earth loads only what's in view)` : '') +
+    (G.refetch ? `<br>Asks USGS again for ${G.e} m elevation, ${fetches} piece${fetches > 1 ? 's' : ''}; ${fetches > 8 ? 'may take a few minutes' : 'takes a little while'}.` : '') +
+    (G.ci ? `<br>${G.ci} m contours, every 5th darker.` : '') +
+    `<br>Google Earth lays the image on its own smoother terrain: cliffs show as sharp detail in the picture. Use the layer's opacity slider to blend it with the photos.` +
+    (!G.refetch && S.d > 1.01 && !S.sq ? `<br>For 1 m detail, open a smaller area or pick 1 m Detail on the map.` : '');
+}
+async function makeKMZ(onProg = () => {}){
+  const G = gePlan(), {nx, ny} = G, ex = G.refetch ? G.e : S.d, ey = ex, tok = loadTok, files = [];   // square pixels from the north-west corner
+  const zlo = S.zmin, span = Math.max(1e-6, S.zmax - S.zmin);
+  const styleName = {shade: 'Hillshade', slope: 'Slope', color: 'Elevation colours'}[G.style];
+  // elevation for pixels [c0, c0+w) x [r0, r0+h) with a one-point margin; true metres, north row first
+  const block = async (c0, r0, w, h) => {
+    const z = new Float32Array((w + 2) * (h + 2));
+    if(!G.refetch){
+      for(let r = -1; r <= h; r++){ const rr = Math.min(S.H - 1, Math.max(0, r0 + r));
+        for(let c = -1; c <= w; c++) z[(r + 1) * (w + 2) + c + 1] = S.h[rr * S.W + Math.min(S.W - 1, Math.max(0, c0 + c))] + S.zmin; }
+      return z;
+    }
+    const q = S.sq, top = q.B + S.Hm - (r0 - 1) * ey;
+    const el = await fetchElev({u: q.u, L: q.L + (c0 - 1) * ex, B: top - (h + 2) * ey, W: (w + 2) * ex, H: (h + 2) * ey, nx: w + 2, ny: h + 2, d: ex}, tok);
+    if(!el) throw new Error('stopped: another area was opened');
+    if(!el.ok.some(v => v)) el.z.fill(S.zmin); else fillGaps(el.z, el.ok, w + 2, h + 2);
+    return el.z;
+  };
+  const enc = async (img, w, h, png) => {
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    if(img instanceof ImageData) cv.getContext('2d').putImageData(img, 0, 0); else img(cv.getContext('2d'));
+    return new Uint8Array(await (await new Promise(res => cv.toBlob(res, png ? 'image/png' : 'image/jpeg', .9))).arrayBuffer());
+  };
+  // leaves: render GE_T tiles, fetched (when needed) in 2 x 2-tile blocks
+  const L = G.levels, tiles = new Map();          // key "level/i/j" -> {bytes, png, w, h, c0, r0, c1, r1} (pixel span at full detail)
+  const tx = Math.ceil(nx / GE_T), ty = Math.ceil(ny / GE_T), BS = 2 * GE_T;
+  const jobs = []; for(let a = 0; a < ny; a += BS) for(let b = 0; b < nx; b += BS) jobs.push([b, a]);
+  let done = 0, next = 0;
+  const one = async ([b0, a0]) => {
+    const w = Math.min(BS, nx - b0), h = Math.min(BS, ny - a0), z = await block(b0, a0, w, h);
+    const ins = S.shape ? scanFill(S.shape, w, h, (b0 + .5) * ex, ex, S.Hm - (a0 + .5) * ey, -ey) : null;
+    const {out} = geRender(z, w, h, ex, ey, ins, G.style, G.ci, zlo, span);
+    for(let a = a0; a < a0 + h; a += GE_T) for(let b = b0; b < b0 + w; b += GE_T){
+      const tw = Math.min(GE_T, nx - b), th = Math.min(GE_T, ny - a), img = new ImageData(tw, th);
+      let any = false, all = true;
+      for(let r = 0; r < th; r++){ const s = ((a - a0 + r) * w + b - b0) * 4; img.data.set(out.subarray(s, s + tw * 4), r * tw * 4); }
+      for(let k = 3; k < img.data.length; k += 4){ if(img.data[k]) any = true; else all = false; }
+      if(!any) continue;                          // wholly outside the shape: no tile
+      tiles.set(`${L}/${b / GE_T}/${a / GE_T}`, {bytes: await enc(img, tw, th, !all), png: !all, w: tw, h: th, c0: b, r0: a, c1: b + tw, r1: a + th});
+    }
+    onProg(`${G.refetch ? 'Fetching and drawing' : 'Drawing'} ${++done} of ${jobs.length}`);
+  };
+  await Promise.all(Array.from({length: Math.min(G.refetch ? 3 : 1, jobs.length)}, async () => { while(next < jobs.length) await one(jobs[next++]); }));
+  // overview levels: each tile is its four children at half size
+  for(let lv = L - 1; lv >= 0; lv--){
+    const f = 2 ** (L - lv), n_x = Math.ceil(tx / 2 ** (L - lv)), n_y = Math.ceil(ty / 2 ** (L - lv));
+    for(let j = 0; j < n_y; j++) for(let i = 0; i < n_x; i++){
+      const kids = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([di, dj]) => tiles.get(`${lv + 1}/${2 * i + di}/${2 * j + dj}`)).filter(Boolean);
+      if(!kids.length) continue;
+      const c0 = i * GE_T * f, r0 = j * GE_T * f, c1 = Math.min(nx, c0 + GE_T * f), r1 = Math.min(ny, r0 + GE_T * f);
+      const w = Math.max(1, Math.round((c1 - c0) / f)), h = Math.max(1, Math.round((r1 - r0) / f));
+      const bm = await Promise.all(kids.map(k => createImageBitmap(new Blob([k.bytes], {type: k.png ? 'image/png' : 'image/jpeg'}))));
+      const kx = Math.ceil(tx / (f / 2)), ky = Math.ceil(ty / (f / 2));   // child tiles per row and column one level down
+      const want = (2 * i + 1 < kx ? 2 : 1) * (2 * j + 1 < ky ? 2 : 1);
+      const png = kids.some(k => k.png) || kids.length < want;          // a missing child leaves a see-through hole
+      const bytes = await enc(g => { g.imageSmoothingQuality = 'high';
+        kids.forEach((k, q) => g.drawImage(bm[q], (k.c0 - c0) / f, (k.r0 - r0) / f, (k.c1 - k.c0) / f, (k.r1 - k.r0) / f)); }, w, h, png);
+      bm.forEach(b => b.close());
+      tiles.set(`${lv}/${i}/${j}`, {bytes, png, w, h, c0, r0, c1, r1});
+    }
+    onProg(`Overview level ${L - lv} of ${L}`);
+  }
+  // KML: one GroundOverlay per tile, each with a Region so Google Earth shows the right level for the view
+  const overlays = [];
+  for(const [key, t] of [...tiles].sort((p, q) => +p[0].split('/')[0] - +q[0].split('/')[0])){
+    const lv = +key.split('/')[0], name = `files/${key.replace(/\//g, '_')}.${t.png ? 'png' : 'jpg'}`;
+    files.push({name, bytes: t.bytes});
+    const x0 = t.c0 * ex, x1 = t.c1 * ex, yT = S.Hm - t.r0 * ey, yB = S.Hm - t.r1 * ey;
+    const cs = [[x0, yB], [x1, yB], [x1, yT], [x0, yT]], ll = cs.map(([x, y]) => latlon(x, y));
+    const region = L ? `<Region><LatLonAltBox><north>${Math.max(...ll.map(p => p[0])).toFixed(7)}</north><south>${Math.min(...ll.map(p => p[0])).toFixed(7)}</south>` +
+      `<east>${Math.max(...ll.map(p => p[1])).toFixed(7)}</east><west>${Math.min(...ll.map(p => p[1])).toFixed(7)}</west></LatLonAltBox>` +
+      `<Lod><minLodPixels>${lv ? Math.round(Math.sqrt(t.w * t.h) / 2) : 0}</minLodPixels><maxLodPixels>${lv < L ? Math.round(Math.sqrt(t.w * t.h) * 2) : -1}</maxLodPixels></Lod></Region>` : '';   // sized per tile, so thin edge tiles leave no gaps
+    overlays.push(`<GroundOverlay><name>${lv === 0 ? 'Overview' : `Level ${lv} · ${key.split('/').slice(1).join(',')}`}</name><visibility>1</visibility>${region}<drawOrder>${lv + 1}</drawOrder>` +
+      `<Icon><href>${name}</href></Icon><gx:LatLonQuad><coordinates>${cs.map(([x, y]) => kc(x, y)).join(' ')}</coordinates></gx:LatLonQuad></GroundOverlay>`);
+  }
+  const ft = v => `${v.toFixed(1)} m (${(v * FT).toFixed(0)} ft)`;
+  let lines = '';
+  if(G.withPts && pts.length){
+    const R = measure();
+    const pm = pts.map((p, i) => {
+      const sg = R && i > 0 ? R.segs[i - 1] : null;
+      const desc = `Elevation ${ft(Z(p))}` + (sg ? `<br>From point ${i}: drop ${ft(sg.dz)} over ${sg.p.toFixed(1)} m plan, ${sg.ang.toFixed(0)}°` : '');
+      return `<Placemark><name>${i + 1}</name><styleUrl>#pt${i === 0 ? 'A' : i === pts.length - 1 ? 'B' : ''}</styleUrl><description>${xmlEsc(desc)}</description><Point><coordinates>${kc(p[0], p[1], Z(p))}</coordinates></Point></Placemark>`;
+    }).join('');
+    const line = pts.length > 1 ? `<Placemark><name>Line through my points</name><styleUrl>#route</styleUrl><description>${xmlEsc(R ? `Total ${ft(R.dZ)} vertical over ${R.pp.toFixed(0)} m plan; straight 3D ${R.d3.toFixed(1)} m` : '')}</description>` +
+      `<LineString><tessellate>1</tessellate><altitudeMode>clampToGround</altitudeMode><coordinates>${pts.map(p => kc(p[0], p[1], Z(p))).join(' ')}</coordinates></LineString></Placemark>` : '';
+    lines += `<Folder><name>My points</name><open>1</open>${line}${pm}</Folder>`;
+  }
+  if(G.withPts && S.routes.length) lines += `<Folder><name>Saved routes</name>${S.routes.map(r =>
+    `<Placemark><name>${xmlEsc(r.name)}</name><styleUrl>#route</styleUrl><LineString><tessellate>1</tessellate><altitudeMode>clampToGround</altitudeMode><coordinates>${r.pts.map(p => kc(p[0], p[1], p[2])).join(' ')}</coordinates></LineString></Placemark>`).join('')}</Folder>`;
+  if(S.shape) lines += `<Placemark><name>Area outline</name><styleUrl>#outline</styleUrl><MultiGeometry>${S.shape.map(r =>
+    `<LineString><tessellate>1</tessellate><altitudeMode>clampToGround</altitudeMode><coordinates>${[...r, r[0]].map(q => kc(q[0], q[1])).join(' ')}</coordinates></LineString>`).join('')}</MultiGeometry></Placemark>`;
+  const about = `${S.res.label}${S.res.note && S.res.good ? ' (' + S.res.note + ')' : ''}. Exported at ${+G.e.toFixed(2)} m per pixel, ${styleName.toLowerCase()}${G.ci ? `, ${G.ci} m contours` : ''}. ` +
+    `Elevation ${S.zmin.toFixed(0)}–${S.zmax.toFixed(0)} m. Source: USGS 3DEP` + (G.style === 'color' ? '. Colours run blue (low) to red (high).' : '.');
+  const kml = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2"><Document>
+<name>${xmlEsc(S.name)}</name><open>1</open><description>${xmlEsc(about)}</description>
+<Style id="route"><LineStyle><color>ff00d7ff</color><width>3</width></LineStyle></Style>
+<Style id="outline"><LineStyle><color>ffffd35f</color><width>2</width></LineStyle></Style>
+<Style id="pt"><IconStyle><color>ff3fd2ff</color><scale>.8</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle></Style>
+<Style id="ptA"><IconStyle><color>ff1f3bff</color><scale>1</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle></Style>
+<Style id="ptB"><IconStyle><color>ffff7b2f</color><scale>1</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle></Style>
+<Style id="layer"><ListStyle><listItemType>checkHideChildren</listItemType></ListStyle></Style>
+<Folder><name>Lidar ${xmlEsc(styleName.toLowerCase())}, ${+G.e.toFixed(2)} m</name><styleUrl>#layer</styleUrl><description>${xmlEsc(about)}</description>${overlays.join('')}</Folder>
+${lines}
+</Document></kml>`;
+  onProg('Packing');
+  return zipFiles([{name: 'doc.kml', bytes: new TextEncoder().encode(kml)}, ...files]);   // doc.kml first: Google Earth reads the first .kml
+}
+async function saveKMZ(){
+  const btn = $('bGeGo'); btn.disabled = true; btn.textContent = 'Building…';
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    const blob = await makeKMZ(t => btn.textContent = t + '…');
+    const name = `${(S.name || 'area').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'area'}_${$('gStyle').value}.kmz`;
+    if(window.claude && window.claude.use){
+      const dl = await window.claude.use('downloads');
+      if(dl){
+        try { await dl.save({filename: name, data: new Blob([blob], {type: 'application/vnd.google-earth.kmz'})}); }
+        catch(e){
+          if(e && e.code === 'declined') return;
+          try { await dl.save({filename: name.replace(/\.kmz$/, '.zip'), data: zipFiles([{name, bytes: new Uint8Array(await blob.arrayBuffer())}])});
+            $('geInfo').insertAdjacentText('beforeend', ' · Saved as a .zip: unzip it to get the .kmz.'); }
+          catch(e2){ if(e2 && e2.code !== 'declined') $('geInfo').insertAdjacentText('beforeend', ` · Couldn't save here (${e2.code || e2}); use the GitHub copy of this page.`); }
+        }
+        return;
+      }
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([blob], {type: 'application/vnd.google-earth.kmz'})); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  } catch(e){ $('geInfo').insertAdjacentText('beforeend', ` · Export failed: ${e.message || e}`); }
+  finally { btn.disabled = false; btn.textContent = 'Download KMZ'; }
+}
+function toggleGE(on){
+  $('ge').hidden = !on; $('bGE').setAttribute('aria-pressed', on);
+  if(on){ toggleSTL(false); geInfo(); }
+}
+$('bGE').onclick = () => toggleGE($('ge').hidden); $('bGeX').onclick = () => toggleGE(false);
+$('bGeGo').onclick = saveKMZ; ['gDet', 'gStyle', 'gCont', 'gPts'].forEach(k => $(k).oninput = geInfo);
+window.__kmz = makeKMZ; window.__pts = v => { if(v){ pts = v; last = v.length - 1; update(); } return pts; };   // test hooks
 
 // ---------- uploaded shapes (KML / KMZ polygons) ----------
 function scanFill(rings, nx, ny, x0, dx, y0, dy){  // even-odd fill of rings on a grid of samples (x0 + i dx, y0 + j dy)
